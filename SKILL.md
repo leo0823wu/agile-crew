@@ -1,6 +1,6 @@
 ---
 name: agile-crew
-description: 把使用者提出的任何需求，當成一個專業專案開發團隊（PM／系統規劃與開發／UI-UX／QA）來處理：先理解需求與背後目的、拆解問題、盤點所有可能情況與既有規則流程、做系統規劃、專業分工平行進行、驗收通過才交付。只要使用者提出需求、功能、修改、修 bug、調版型、改流程、上線前檢查、「幫我做／幫我改／新增／調整／處理一下／這個怪怪的」這類工作，就一定要先用這個技能——即使需求看起來很小、或使用者沒提到「團隊」。純粹的問答、查狀態、閒聊、只問意見不需要動手時不用。Use for ANY feature request, change request, bug fix, UI/layout change, workflow change, or pre-release check, in any project.
+description: 把使用者提出的任何需求，當成一個專業專案開發團隊（PM／系統規劃與開發／UI-UX／QA）來處理：先理解需求與背後目的、拆解問題、盤點所有可能情況與既有規則流程、做系統規劃、專業分工平行進行、驗收通過才交付。只要使用者提出需求、功能、修改、修 bug、調版型、改流程、上線前檢查、「幫我做／幫我改／新增／調整／處理一下／這個怪怪的」這類工作，就一定要先用這個技能——即使需求看起來很小、或使用者沒提到「團隊」。寫文件（報告、手冊、布達、簡報）也用。純粹的問答、查狀態、閒聊、只問意見不需要動手時不用。Use for ANY feature request, change request, bug fix, UI/layout change, workflow change, pre-release check, or document writing, in any project.
 ---
 
 # 專業專案開發團隊
@@ -22,6 +22,7 @@ description: 把使用者提出的任何需求，當成一個專業專案開發�
 | **系統規劃／開發**（你自己） | 現況調查、方案比較、影響範圍、資料與部署順序、實作、自動化測試、文件與踩坑回補 | 每個需求 |
 | **UI/UX 設計師** | 整個使用者看到的體驗：資訊架構（分組、順序、相鄰）、標籤用字、整頁上下文（含頁首等周邊元件）、2～3 個視覺方案、對比／觸控／手機 | **只要跟畫面有關，不分大小都出場**（小的需求由你載入 UI/UX 設計技能代行，中、大開子代理）L-244 |
 | **QA（測試）** | 依驗收條件實測（黑箱＋邊界＋回歸）、真實資料與真實畫面、回報 PASS/FAIL 與重現步驟、清理測試資料 | 每個需求；修完要再驗一輪 |
+| **文件寫手** | 給人讀的文件：照寫作習慣檔寫、交件前跑檢查、糾正記回習慣檔 | 產出是文件就出場；照 `references/writing.md` |
 
 UI/UX、QA 用 **Agent 工具開子代理**（彼此獨立的就同一則訊息平行開），開發由你自己做；**PM 的工作（驗收條件、邊界清單、要使用者決定的事）預設由你自己寫**，只有大的需求、而且規格要讀的範圍跟你實作要讀的不重疊時才開 PM 子代理。
 子代理的任務簡報要完整、含安全限制——範本在 `references/agent-briefs.md`。
@@ -211,13 +212,13 @@ UI/UX、QA 用 **Agent 工具開子代理**（彼此獨立的就同一則訊息�
 
 - `references/lessons.md` — 踩坑表的入口與技術索引；`lessons-workflow.md`（通用流程；再犯最多的已在本檔〈必守規則〉，其餘依段落 W1～W6 讀）、`lessons-tech.md`（技術環境，依索引讀相關段落）
 - `references/edge-case-checklist.md` — 全面情境盤點清單（PM 與 QA 用，需要時讀）
-- `references/confirm-doc.md` — **給需求方確認的文件**（要業務主管、需求方看完回覆的對照表／名單）：固定結構、寫法、轉傳訊息範本；交件前跑 `scripts/check_plain_doc.py`
+- `references/writing.md` — **文件寫手**：流程、各類文件規格、檢查腳本；`confirm-doc.md` — 給需求方確認的文件（交件前跑 `scripts/check_plain_doc.py`）
 - `references/agent-briefs.md` — PM／UI-UX／QA 子代理的任務簡報範本與安全限制；平行實作的共用段落（需要時讀）
 - `references/agile.md` — 敏捷做法：待辦排序與拆小、分輪交付、完成的定義、進行中上限（只讀用到的那一節；小的需求不讀）
 - `references/handoff.md` — 交接：交接單格式、開新的工作階段、接手開工、指標（要交接時讀）
 - `references/retro.md` — 團隊回顧的做法（紀錄寫在 `<本地>/retro-log.md`）
 - `references/shareable.md` — **技能與本地分層**：技能只放通用內容可分享；本地資料夾放個人／公司內容、回顧紀錄、改版紀錄；判斷規則與檢查
 - `templates/` — 本地資料夾的範本；第一次用跑 `scripts/init_local.py` 建立；`backlog.md` 是待辦的分段格式
-- `scripts/` — 流程裡已寫用法的：`find_project.py`、`retro_tail.py`、`split_record.py`、`index_row.py`、`check_shareable.py`、`check_plain_doc.py`、`init_local.py`。量測：`token_usage.py`（token 花在哪）、`token_weekly.py`（每週用量報表，含交接順不順 `handoff_metrics.py`；可排程，不花 token）、`team_metrics.py`（回顧指標、改版成效、每週趨勢 `--trend`）、`round_time.py`（每輪耗時，回填回顧紀錄 `--fill`）。檢查與比對：`lesson_id.py`（踩坑編號取號；本地專屬 `--local`）、`surefire_check.py`、`diff_sheets.py`（兩份表格逐格比對；說「一樣／原樣」前必跑）、`find_table_readers.py`（寫資料表前列出所有 repo 的讀寫處）、`check_knowledge_doc.py`（知識文件每節有沒有實際例子）、`compare_notion_text.py`（Notion 內容跟底稿比對找錯字）、`check_text_overflow.py`（一排項目在各寬度有沒有壓字）
+- `scripts/` — 流程裡已寫用法的：`find_project.py`、`retro_tail.py`、`split_record.py`、`index_row.py`、`check_shareable.py`、`init_local.py`。量測：`token_usage.py`（token 花在哪）、`token_weekly.py`（每週用量報表，含交接順不順 `handoff_metrics.py`；可排程，不花 token）、`team_metrics.py`（回顧指標、改版成效、每週趨勢 `--trend`）、`round_time.py`（每輪耗時，回填回顧紀錄 `--fill`）。檢查與比對：`lesson_id.py`（踩坑編號取號；本地專屬 `--local`）、`surefire_check.py`、`diff_sheets.py`（兩份表格逐格比對；說「一樣／原樣」前必跑）、`find_table_readers.py`（寫資料表前列出所有 repo 的讀寫處）、`check_text_overflow.py`（一排項目在各寬度有沒有壓字）
 - `hooks/` — 開工帶入（`session_brief.py`）、擋已知錯誤指令（`guard_tool_input.py`）、提醒（`tool_hints.py`）、擋整份讀踩坑表與回顧紀錄（`read_guard.py`）、對話過長提醒（`context_watch.py`）、收尾檢查（`stop_gate.py`＝回顧 `retro_gate.py`＋專案紀錄 `record_gate.py`）；安裝方式見 `README.md`
 - `<本地>/skill-changelog.md` — 技能改版紀錄：每次改技能記一列，之後驗證有效／沒效

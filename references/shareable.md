@@ -18,6 +18,7 @@
 | `lessons-local.md` | 只適用本地的踩坑，以及通用踩坑在本地的具體細節（同一個編號） | 開工時跟 `lessons-*.md` 一起看 |
 | `retro-log.md` | 每次回顧的紀錄與〈趨勢〉 | 開工 hook 帶入 ⏳、回顧時加一列 |
 | `skill-changelog.md` | 技能改版紀錄與成效（有效／沒效） | 開工 hook 帶入待驗證的、回顧第 0 步 |
+| `writing-style.md` | 使用者的寫作習慣：每一類文件的結構、格式、用語、放哪裡，以及機器檢查的規則 | 文件寫手動筆前（`references/writing.md`）、`scripts/check_doc_style.py` |
 | `private-terms.txt` | 不能出現在技能裡的字（公司名、專案名、人名、主機、內部用語） | `scripts/check_shareable.py` |
 | `config.json` | 給 hook 用的本地路徑（`project_index` 專案總表、`work_root` 文件根目錄、`code_root` 程式碼根目錄），沒有就略過專案待辦與紀錄檢查；`record_gate` 段是收尾紀錄檢查的設定（觸發訊號、閒置切段時數、別名、忽略路徑、舊程式碼根目錄） | `hooks/session_brief.py`、`hooks/record_gate.py` |
 | `record-gate.log` | 收尾紀錄檢查每擋一次記一行（時間、工作階段、哪份紀錄），之後算成效用 | `hooks/record_gate.py` 寫 |
