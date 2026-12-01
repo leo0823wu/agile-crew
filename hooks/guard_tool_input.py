@@ -41,6 +41,10 @@
    Windows 的 ssh 讀 Git Bash 轉進來的 stdin 會卡住（2026-11-19）。改 scp 上傳＋bash /tmp/x.sh 或 remote_run.py。
 18) L-073 第四次（只在 Windows）Bash／PowerShell 指令直接下 javac／javap／java，同一段指令的參數有非 ASCII 字 → 擋。
    規則 12 只看 Write 的腳本；指令裡給中文路徑一樣會被 JDK 變成「?」（交接單寫了仍再犯）。
+19) Bash／PowerShell 的 git commit → 用 scripts/security_scan.py 只看機密的規則掃要 commit 的內容
+   （寫死的密碼／金鑰／token、私鑰、連線字串帳密、.env、金鑰庫、資料庫匯出檔），有就擋。
+   同一段指令先 git add 或 commit -a 時連工作區一起看；假值在那一行加 `security-scan: ignore <理由>`，
+   確認沒問題又不能改檔就在指令最後加 `# 機密檢查：<理由>`。不是 git repo、掃描出錯一律放行。
 
 擋下＝exit 2，stderr 的說明會回給 Claude。腳本自己出錯一律放行（exit 0），不卡正常工作。
 測試：python -I ~/.claude/skills/agile-crew/hooks/test_guard_tool_input.py（每條規則都有該擋／不該擋的對照）。
@@ -617,6 +621,72 @@ def crlf_targets(cmd, cwd):
         return []
 
 
+# 規則 19：git commit 前擋機密。密碼、金鑰寫進 repo 之後就算刪掉也留在歷史裡；
+# 實際案例是監控頁帳密、JWT／加密金鑰寫在設定檔與程式裡多年沒人發現。用 scripts/security_scan.py 只看機密的規則掃要 commit 的內容。
+_GIT_ARG = r"""(?:[^\s"']*(?:"[^"]*"|'[^']*'))+[^\s"']*|\S+"""          # 值可能帶引號與空白：-c user.name="A B"
+GIT_COMMIT_CMD = re.compile(r"\bgit\b((?:\s+(?:-C|-c)\s+(?:" + _GIT_ARG + r")|\s+--[\w-]+(?:=\S+)?)*)\s+commit(?![-\w])")
+SECRET_ACK = re.compile(r"#\s*機密檢查[:：]\s*\S")
+QUOTED = re.compile(r'"(?:\\.|[^"\\])*"|\'[^\']*\'')                     # 放行註解要在引號外（不能藏在 commit 訊息裡）
+CD_CMD = re.compile(r"""(?:^|[;&|\n(]\s*)(?:cd|Set-Location|sl|pushd|Push-Location)\s+(?:-Path\s+|-LiteralPath\s+)?("[^"]+"|'[^']+'|[^\s;&|]+)""", re.I)
+MSG_COMMIT_SECRET = (
+    "已擋下（commit 前機密檢查）：要 commit 的內容疑似有機密。進了版控就算之後刪掉也留在歷史裡，推上去就要當成外洩。\n{why}\n"
+    "處理：①真的機密 → 移到環境變數或不進版控的設定檔（.env 要列進 .gitignore），用 `git restore --staged <檔>` 拿出暫存區；"
+    "②假值、測試素材 → 那一行加註解 `security-scan: ignore <理由>`；"
+    "③確認沒問題又不能改檔（例：第三方檔）→ 指令最後加 `# 機密檢查：<理由>` 再 commit，並在回報裡講。\n"
+    "完整清單：python -X utf8 -I ~/.claude/skills/agile-crew/scripts/security_scan.py <repo> --staged --secrets-only"
+)
+
+
+def native_path(p, base):
+    p = os.path.expanduser(p.strip().strip("\"'"))
+    m = re.match(r"^/([a-zA-Z])(/.*)?$", p)
+    if IS_WINDOWS and m:
+        p = m.group(1).upper() + ":" + (m.group(2) or "/")
+    return p if os.path.isabs(p) else os.path.join(base, p)
+
+
+def commit_secret_problem(cmd, cwd):
+    """git commit 指令 → 掃要 commit 的內容；有機密回傳說明字串。不是 git repo、掃描出錯一律放行。"""
+    body = strip_heredoc_bodies(cmd)
+    m = GIT_COMMIT_CMD.search(body)
+    if not m or not cwd or SECRET_ACK.search(QUOTED.sub('""', strip_heredoc_bodies(cmd))):
+        return None
+    repo = cwd
+    for cm in CD_CMD.finditer(body[:m.start()]):      # commit 之前最後一次 cd／Set-Location／Push-Location
+        repo = native_path(cm.group(1), repo)
+    c_opt = re.search(r"""-C\s+("[^"]+"|'[^']+'|\S+)""", m.group(1) or "")
+    if c_opt:
+        repo = native_path(c_opt.group(1), repo)
+    if not os.path.isdir(repo):
+        return None
+    # 同一段指令先 git add／rm，或 commit -a：暫存區還沒更新，連工作區與沒追蹤的新檔一起看
+    worktree = bool(re.search(r"\bgit\b[^;&|\n]*\s(add|rm)\b", body[:m.start()])
+                    or re.search(r"^[^;&|\n]*\s(-[b-zA-Z]*a[a-zA-Z]*|--all)\b", body[m.end():]))
+    try:
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "security_scan.py")
+        spec = importlib.util.spec_from_file_location("agile_crew_security_scan", path)
+        ss = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ss)
+        import time
+        budget = float(os.environ.get("AGILE_CREW_COMMIT_SCAN_SECONDS") or 7)   # hook 逾時 10 秒，留時間給啟動與輸出
+        hits, _ = ss.scan(repo, "diff" if worktree else "staged", secrets_only=True, deadline=time.monotonic() + budget,
+                          max_files=int(os.environ.get("AGILE_CREW_COMMIT_SCAN_MAX_FILES") or 1500))
+    except TimeoutError as e:
+        # 一次 commit 一大批檔（第一次匯入專案）正是機密最容易混進來的時候，逾時不放行
+        return (f"- 要 commit 的檔太多，沒辦法在 {budget:g} 秒內掃完（{e}）。請先手動跑：python -X utf8 -I "
+                "~/.claude/skills/agile-crew/scripts/security_scan.py <repo> --staged --secrets-only，"
+                "結果 0 筆或逐筆確認過，再在指令最後加 `# 機密檢查：已手動掃描 0 筆`")
+    except Exception:
+        return None
+    if not hits:
+        return None
+    lines = [f"- {loc}　{name}" for _, name, loc in hits[:10]]
+    if len(hits) > 10:
+        lines.append(f"- …另外 {len(hits) - 10} 筆")
+    return "\n".join(lines)
+
+
 def main():
     try:
         data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
@@ -642,6 +712,10 @@ def main():
             print(hit[2].format(why=hit[1]), file=sys.stderr)
             return 2
         cmd_text = ti.get("command") or ""
+        why = commit_secret_problem(cmd_text, data.get("cwd"))
+        if why:
+            print(MSG_COMMIT_SECRET.format(why=why), file=sys.stderr)
+            return 2
         if GIT_PUSH_CMD.search(strip_heredoc_bodies(cmd_text)) and not PUSH_ACK.search(cmd_text):
             print(MSG_PUSH_QA, file=sys.stderr)
             return 2

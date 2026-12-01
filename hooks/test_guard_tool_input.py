@@ -280,6 +280,99 @@ for name, payload, env, want in pw_cases:
     ok = got == want
     fail += not ok
     print("PASS" if ok else "FAIL", name, got)
+# 規則 19：git commit 前擋機密（真的建一個 git repo）
+import shutil
+_repo_root = tempfile.mkdtemp(prefix="guard_commit_")
+_local = tempfile.mkdtemp(prefix="guard_local_")
+_FAKE = "Abc" + "12345xyz"   # 假密碼，拼起來避免這支測試自己被擋
+
+
+def _git(repo, *args):
+    subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True)
+
+
+def _fresh_repo(name):
+    repo = os.path.join(_repo_root, name)
+    os.makedirs(repo)
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "t")
+    open(os.path.join(repo, "README.md"), "w", encoding="utf-8").write("x\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "init")
+    return repo
+
+
+def _w(repo, rel, text):
+    p = os.path.join(repo, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    open(p, "w", encoding="utf-8").write(text)
+
+
+def shc(cmd, cwd, tool="Bash"):
+    return {"tool_name": tool, "tool_input": {"command": cmd}, "cwd": cwd}
+
+
+try:
+    staged = _fresh_repo("staged")
+    _w(staged, "src/application.properties", f"spring.datasource.password={_FAKE}\n")
+    _git(staged, "add", ".")
+    clean = _fresh_repo("clean")
+    _w(clean, "src/App.java", "class App {}\n")
+    _git(clean, "add", ".")
+    unstaged = _fresh_repo("unstaged")     # 機密還沒 add，指令裡才 add
+    _w(unstaged, "config/.env", "X=1\n")
+    ignored = _fresh_repo("ignored")
+    _w(ignored, "src/A.java", f'String password = "{_FAKE}"; // security-scan: ignore 測試假值\n')
+    _git(ignored, "add", ".")
+    other = tempfile.mkdtemp(prefix="guard_nogit_")
+    LOCAL_ENV = {"AGILE_CREW_LOCAL": _local}
+    commit_cases = [
+        ("機密：暫存區有明碼密碼擋", shc('git commit -m "加設定"', staged), 2),
+        ("機密：PowerShell 一樣擋", shc('git commit -m "加設定"', staged, "PowerShell"), 2),
+        ("機密：-C 指定 repo 擋", shc(f'git -C "{staged}" commit -m "x"', other), 2),
+        ("機密：cd 進 repo 再 commit 擋", shc(f'cd "{staged}" && git commit -m "x"', other), 2),
+        ("機密：寫了 # 機密檢查 理由放行", shc('git commit -m "x" # 機密檢查：第三方檔的假值', staged), 0),
+        ("機密：# 機密檢查 沒寫理由照擋", shc('git commit -m "x" # 機密檢查：', staged), 2),
+        ("機密：乾淨的暫存區不擋", shc('git commit -m "x"', clean), 0),
+        ("機密：同一段先 git add 再 commit 擋（.env）", shc('git add -A && git commit -m "x"', unstaged), 2),
+        ("機密：只 commit 沒 add 不看工作區", shc('git commit -m "x"', unstaged), 0),
+        ("機密：commit -am 連工作區一起看", shc('git commit -am "x"', unstaged), 2),
+        ("機密：--amend 不算 -a", shc('git commit --amend --no-edit', unstaged), 0),
+        ("機密：那一行標了 ignore 不擋", shc('git commit -m "x"', ignored), 0),
+        ("機密：不是 git repo 放行", shc('git commit -m "x"', other), 0),
+        ("機密：沒給 cwd 放行", sh('git commit -m "x"'), 0),
+        ("機密：git log 不檢查", shc("git log --oneline -3", staged), 0),
+        # QA 第一輪找到的繞過（2026-12-01）
+        ("機密：cwd 在 repo 子資料夾也擋", shc('git commit -m "x"', os.path.join(staged, "src")), 2),
+        ("機密：-c 值有引號與空白也擋", shc('git -c user.name="A B" commit -m "x"', staged), 2),
+        ("機密：--no-pager 也擋", shc('git --no-pager commit -m "x"', staged), 2),
+        ("機密：Push-Location 也擋", shc(f'Push-Location "{staged}"; git commit -m "x"', other, "PowerShell"), 2),
+        ("機密：cd 不在最前面也擋", shc(f'export A=1 && cd "{staged}" && git commit -m "x"', other), 2),
+        ("機密：放行註解藏在 commit 訊息裡不算", shc('git commit -m "x # 機密檢查：y"', staged), 2),
+        ("機密：commit-tree 不檢查", shc("git commit-tree HEAD^{tree} -m x", staged), 0),
+    ]
+    for name, payload, want in commit_cases:
+        got, err = run(payload, LOCAL_ENV)
+        ok = got == want and (want == 0 or "機密檢查" in err)
+        fail += not ok
+        print("PASS" if ok else "FAIL", name, got)
+    got, err = run(shc('git commit -m "x"', clean), dict(LOCAL_ENV, AGILE_CREW_COMMIT_SCAN_SECONDS="0"))
+    ok = got == 2 and "掃完" in err
+    fail += not ok
+    print("PASS" if ok else "FAIL", "機密：掃描超過時間上限照擋（不放行）", got)
+    got, err = run(shc('git commit -m "x"', staged), dict(LOCAL_ENV, AGILE_CREW_COMMIT_SCAN_MAX_FILES="0"))
+    ok = got == 2 and "上限" in err
+    fail += not ok
+    print("PASS" if ok else "FAIL", "機密：檔數超過上限照擋（不放行）", got)
+    _, err = run(shc('git commit -m "x"', staged), LOCAL_ENV)
+    ok = "application.properties:1" in err and _FAKE not in err
+    fail += not ok
+    print("PASS" if ok else "FAIL", "機密：訊息列出檔案:行號、不印值")
+finally:
+    shutil.rmtree(_repo_root, ignore_errors=True)
+    shutil.rmtree(_local, ignore_errors=True)
+
 print("sample message:", run(sh("python -I -c \"print('x')\""))[1].splitlines()[0])
 print("sample message:", run(edit("abc", "abc "))[1].splitlines()[0])
 print("failures:", fail)

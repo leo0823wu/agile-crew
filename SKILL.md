@@ -34,9 +34,11 @@ UI/UX、QA 用 **Agent 工具開子代理**（彼此獨立的就同一則訊息�
 
 載入技能後第一件事是判斷級別，第一則回覆講一句「這次是小／中／大，因為…」。拿不準就往大一級；使用者中途把範圍變大（多一張表、要上線）就升級並講一句。
 
+**資安檢查不分級**：碰到 API、登入、權限、個資、設定檔，交付前跑 `scripts/security_scan.py <repo>` 並對 `edge-case-checklist.md` §8，🔴 修掉或在交付報告寫理由；第一次接手的專案先跑 `--all`。
+
 | 級別 | 判斷 | 開工讀什麼 | 誰出場 | 驗收 |
 |---|---|---|---|---|
-| **小** | 改一個功能、文案、樣式、單一 bug；動 1～3 個檔；不動資料表結構、外部系統寫入、權限、金流；這一輪不上正式環境 | 專案現況（專案紀錄的目前狀況、待辦）＋要改的檔與直接呼叫它的地方 | 你自己；**碰到畫面就載入 UI/UX 設計技能**（環境有的話，例：ui-ux-pro-max），照它的層次、字級、對比規則做 | 自己實測（真實畫面或測試）＋ `edge-case-checklist.md` §8 自查；同一條規則在別處的出現用 Grep 找一次；有畫面時照 UI/UX 技能的交付前檢查走一遍 |
+| **小** | 改一個功能、文案、樣式、單一 bug；動 1～3 個檔；不動資料表結構、外部系統寫入、權限、金流；這一輪不上正式環境 | 專案現況（專案紀錄的目前狀況、待辦）＋要改的檔與直接呼叫它的地方 | 你自己；**碰到畫面就載入 UI/UX 設計技能**（環境有的話，例：ui-ux-pro-max），照它的層次、字級、對比規則做 | 自己實測（真實畫面或測試）＋資安檢查（表下）；同一條規則在別處的出現用 Grep 找一次；有畫面時照 UI/UX 技能的交付前檢查走一遍 |
 | **中** | 一個完整功能或流程調整；動到多個檔或資料表；有畫面變動 | 小的＋這次碰到的技術段落（`lessons.md` 索引）＋ `edge-case-checklist.md` 相關的節 | 你自己寫驗收條件與邊界清單；QA 子代理一個；**有任何畫面變動就加 UI/UX 子代理**，動手前先載入 UI/UX 設計技能 | QA＋UI/UX 子代理實測，修完再驗 |
 | **大** | 新系統／新模組、跨系統、外部系統寫入、權限、金流、資料搬移、要上正式環境 | 中的＋ `lessons-workflow.md` 相關段落、專案檢討文件的 ⏳ | 完整團隊：規格、UI/UX、QA | QA 至少兩輪 |
 
@@ -60,8 +62,8 @@ UI/UX、QA 用 **Agent 工具開子代理**（彼此獨立的就同一則訊息�
 - **回顧紀錄、改版紀錄不讀檔**：開工 hook（`session_brief.py`）已經把還沒做完的 ⏳ 帶進對話，跟這次有關的先套用。沒裝 hook 的環境跑 `python -X utf8 -I scripts/retro_tail.py`（只印最近 5 列的摘要）。
 - **專案紀錄只讀現況**：用 `python -X utf8 -I scripts/find_project.py <專案名／repo 名／網址關鍵字>` 找到紀錄與程式的位置（不用讀整份專案總表），讀那一份專案紀錄（**有〈交接單〉先讀它**，再讀目前狀況、待辦）。同資料夾的歷史檔（`find_project.py` 會印出位置）是舊的進度與已解決的問題，要查舊事才 Grep。沒有紀錄的新專案照本地規則建一份；本地規則沒寫就先看專案的 README／`CLAUDE.md`，要建紀錄時先問使用者放哪（給選項＋推薦）。
 - 專案有〈檢討〉文件的（中、大的需求）：只讀改進清單裡標 ⏳ 的。
-- **別的工作階段留下的改動**：開工前跑 `git worktree list`，逐一看各 worktree 的 `git status`；有未 commit、跟這次要改同一批檔案的，先問使用者怎麼處理（審過單獨 commit 再接著做，或等那邊收尾），不要直接在上面改。L-235
-- **在 git worktree 開工**：先確認分支基底是專案的開發分支（專案紀錄或 README 寫的；沒寫就問）（`git rev-list --count HEAD..<開發分支>` 要是 0）；app 開的 worktree 常從落後的 master 分出（L-087）。
+- **別的工作階段留下的改動**：開工前跑 `git worktree list`，逐一看各 worktree 的 `git status`；有未 commit、跟這次要改同一批檔案的，先問使用者（審過單獨 commit 再接著做，或等那邊收尾），不要直接在上面改。L-235
+- **在 git worktree 開工**：先確認分支基底是專案的開發分支（專案紀錄或 README 寫的；沒寫就問）（`git rev-list --count HEAD..<開發分支>` 要是 0）。L-087
 - **檔案放哪**：照本地規則（程式碼、部署包、備份、報告、驗收截圖各放哪）。沒寫的原則：要 commit 的放 repo，不進 git 的放專案的文件資料夾，不要混。
 - 讀專案的 `CLAUDE.md`、相關規則文件（rules / design system / troubleshooting）、記憶。這些常寫著「已知的坑」與使用者定案過的規則。
 - 要部署到公司機器：先讀本地規則指定的部署文件，把公司慣例（網址、帳號權限、放置路徑、進入方式）列進驗收條件。
@@ -157,8 +159,8 @@ UI/UX、QA 用 **Agent 工具開子代理**（彼此獨立的就同一則訊息�
 ### 進度回報的固定格式
 
 每則進度回報 10 行內，固定四件事：**做完什麼／正在做什麼／卡在哪（要使用者做什麼）／下一步**。少技術細節；能往前做就往前做，不要停在一半等。
-**超過 5 分鐘的工作**（打包、上傳、部署、整包測試）：開始時講預計多久，之後每 5～10 分鐘或每完成一段就主動報一次，不要等使用者問「現在是什麼狀況」；
-背景工作超過預計時間一倍還沒結束，先查它卡在哪（看 log、thread dump、行程 CPU），再回報，不要只是繼續等。
+**超過 5 分鐘的工作**（打包、上傳、部署、全套測試）：開始時講預計多久，之後每 5～10 分鐘或每完成一段就主動報一次，不要等使用者問「現在是什麼狀況」；
+背景工作超過預計時間一倍還沒結束，先查卡在哪（log、thread dump、CPU）再回報。
 **連續 15 次左右的工具呼叫都沒有給使用者看的文字**（讀檔、改檔、跑指令一路下去）也要先停一句：做到哪、接下來做什麼、大概還要多久。L-238
 
 ---
@@ -219,6 +221,6 @@ UI/UX、QA 用 **Agent 工具開子代理**（彼此獨立的就同一則訊息�
 - `references/retro.md` — 團隊回顧的做法（紀錄寫在 `<本地>/retro-log.md`）
 - `references/shareable.md` — **技能與本地分層**：技能只放通用內容可分享；本地資料夾放個人／公司內容、回顧紀錄、改版紀錄；判斷規則與檢查
 - `templates/` — 本地資料夾的範本；第一次用跑 `scripts/init_local.py` 建立；`backlog.md` 是待辦的分段格式
-- `scripts/` — 流程裡已寫用法的：`find_project.py`、`retro_tail.py`、`split_record.py`、`index_row.py`、`check_shareable.py`、`init_local.py`。量測：`token_usage.py`（token 花在哪）、`token_weekly.py`（每週用量報表，含交接順不順 `handoff_metrics.py`；可排程，不花 token）、`team_metrics.py`（回顧指標、改版成效、每週趨勢 `--trend`）、`round_time.py`（每輪耗時，回填回顧紀錄 `--fill`）。檢查與比對：`lesson_id.py`（踩坑編號取號；本地專屬 `--local`）、`surefire_check.py`、`diff_sheets.py`（兩份表格逐格比對；說「一樣／原樣」前必跑）、`find_table_readers.py`（寫資料表前列出所有 repo 的讀寫處）、`check_text_overflow.py`（一排項目在各寬度有沒有壓字）
-- `hooks/` — 開工帶入（`session_brief.py`）、擋已知錯誤指令（`guard_tool_input.py`）、提醒（`tool_hints.py`）、擋整份讀踩坑表與回顧紀錄（`read_guard.py`）、對話過長提醒（`context_watch.py`）、收尾檢查（`stop_gate.py`＝回顧 `retro_gate.py`＋專案紀錄 `record_gate.py`）；安裝方式見 `README.md`
+- `scripts/` — 流程裡已寫用法的：`find_project.py`、`retro_tail.py`、`split_record.py`、`index_row.py`、`check_shareable.py`、`init_local.py`、`security_scan.py`。量測：`token_usage.py`、`token_weekly.py`（每週報表，含 `handoff_metrics.py`）、`team_metrics.py`（回顧指標、改版成效 `--trend`）、`round_time.py`（每輪耗時 `--fill`）。檢查與比對：`lesson_id.py`（踩坑編號取號）、`surefire_check.py`、`diff_sheets.py`（表格逐格比對；說「一樣／原樣」前必跑）、`find_table_readers.py`（寫資料表前列出各 repo 的讀寫處）、`check_text_overflow.py`（各寬度壓字）
+- `hooks/` — 開工帶入（`session_brief.py`）、擋已知錯誤指令與 commit 機密（`guard_tool_input.py`）、提醒（`tool_hints.py`）、擋整份讀踩坑表與回顧紀錄（`read_guard.py`）、對話過長提醒（`context_watch.py`）、收尾檢查（`stop_gate.py`＝回顧 `retro_gate.py`＋專案紀錄 `record_gate.py`）；安裝方式見 `README.md`
 - `<本地>/skill-changelog.md` — 技能改版紀錄：每次改技能記一列，之後驗證有效／沒效
