@@ -17,7 +17,7 @@ r"""照「寫作習慣檔」檢查一份文件的格式,交件前跑。
 可以用的規則:
   no_table              不能有表格
   no_semicolon          不能有全形分號
-  no_colon              正文不能有全形冒號(文件大標題、第一個章節標題之前的表頭不算)
+  no_colon              整份文件不能有全形冒號(標題、表頭也算;引用區塊 > 開頭的備註不算)
   no_bullets            不能用「- 」「* 」項目符號(要用編號)
   no_duplicate_heading  標題不能重複(比對時去掉編號)
   max_items: N          同一個標題底下,最外層的編號項目最多 N 項
@@ -100,10 +100,9 @@ def check(lines, rules):
             if hit:
                 problems.append(f"有全形分號 {len(hit)} 行(第 {'、'.join(map(str, hit[:5]))} 行):改成句號,或拆成下一個小點")
         elif name == "no_colon":
-            body = next((i for i, lv, _ in heads if lv >= 2), 1)
-            hit = [i for i, l in enumerate(lines, 1) if i >= body and "：" in l]
+            hit = [i for i, l in enumerate(lines, 1) if "：" in l and not l.lstrip().startswith(">")]
             if hit:
-                problems.append(f"正文有全形冒號 {len(hit)} 行(第 {'、'.join(map(str, hit[:5]))} 行):改寫成一句話,或拆成標題加小點")
+                problems.append(f"有全形冒號 {len(hit)} 行(第 {'、'.join(map(str, hit[:5]))} 行):改寫成一句話,或拆成標題加小點")
         elif name == "no_bullets":
             hit = [i for i, l in enumerate(lines, 1) if BULLET.match(l)]
             if hit:
