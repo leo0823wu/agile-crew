@@ -105,7 +105,7 @@ CASES = [
     ("網址判斷：先存變數報", "I.java", "String url = request.getRequestURL().toString();\nif (url.indexOf(white) >= 0) {\n", "用整個網址字串判斷放行（Host 標頭與路徑參數可偽造）"),
     ("網址判斷：startsWith 不報", "I.java", 'String uri = request.getRequestURI();\nif (uri.startsWith("/public/")) {\n', None),
     ("測試端點：/test 報", "T.java", '@RequestMapping("/test")\n', "測試／除錯端點（正式環境要拿掉或擋）"),
-    ("測試端點：value= 報", "T.java", '@GetMapping(value = "/test/getDataSecret")\n', "測試／除錯端點（正式環境要拿掉或擋）"),
+    ("測試端點：value= 報", "T.java", '@GetMapping(value = "/test/encrypt")\n', "測試／除錯端點（正式環境要拿掉或擋）"),
     ("測試端點：Express 報", "app.js", "app.get('/debug/env', handler);\n", "測試／除錯端點（正式環境要拿掉或擋）"),
     ("測試端點：Flask 報", "app.py", '@app.route("/test")\n', "測試／除錯端點（正式環境要拿掉或擋）"),
     ("測試端點：/testimonials 不報", "T.java", '@GetMapping("/testimonials")\n', None),
