@@ -41,6 +41,10 @@ cases = [
     ("含空白路徑的 python.exe", sh("\"/c/Program Files/Python/python.exe\" -c \"print('a')\""), 2),
     ("py -3 -c", sh("py -3 -c \"print('x')\""), 2),
     ("python3 -Ic 合併旗標", sh("python3 -Ic \"print('x')\""), 2),
+    ("-X utf8 後面的 -c 也擋", sh("python -X utf8 -I -c \"print('x')\""), 2),
+    ("-W ignore 後面的 -c 也擋", sh("python -W ignore -c \"print('x')\""), 2),
+    ("-X utf8 跑腳本不擋", sh("python -X utf8 -I rec.py"), 0),
+    ("-X utf8 -c 無內層引號不擋", sh("python -X utf8 -I -c \"print(1)\""), 0),
     ("python -m 帶引號參數", sh("python -m pytest -k \"a and 'b'\""), 0),
     ("grep 字串裡有 python -c", sh('grep -n "python -I -c\\|夾引號" lessons.md'), 0),
     ("psql -c 有引號", sh("psql -c \"select 'x'\""), 0),
@@ -261,6 +265,15 @@ pw_cases += [
     ("jdk：註解提到 javap 不擋", wfile("# 不要直接 javap 中文路徑\nprint(1)\n", "c.py"), WIN, 0),
     ("jdk：java 不算（只看 javap／javac）", wfile("subprocess.run(['java', '-version'])\n", "d.py"), WIN, 0),
     ("jdk：非 Windows 不擋", wfile("subprocess.run(['javap', path])\n", "e.py"), POSIX, 0),
+    # L-073 第四次：指令直接給 JDK 中文路徑
+    ("jdk-arg：javac 中文路徑（11/27 事故原型）", sh('cd /c/T && javac -encoding UTF-8 -d adm "/d/work/專案/部署/AdmRunner.java" 2>&1 | head'), WIN, 2),
+    ("jdk-arg：java 參數中文資料夾", sh("java -cp out BaseDump 甄試名單 out.txt"), WIN, 2),
+    ("jdk-arg：PowerShell & 帶路徑 javap", sh('& "C:\\Program Files\\Java\\bin\\javap.exe" -c "C:\\工作\\X.class"', "PowerShell"), WIN, 2),
+    ("jdk-arg：全 ASCII 不擋", sh("java -Dfile.encoding=UTF-8 -cp outN BaseDump b115 new.txt"), WIN, 0),
+    ("jdk-arg：中文在別段指令不擋", sh('cp "/c/專案/A.java" ./A.java && javac -d out A.java'), WIN, 0),
+    ("jdk-arg：git commit 訊息提到 javac 不擋", sh('git commit -m "修正 javac 中文路徑"'), WIN, 0),
+    ("jdk-arg：javadoc／javaw 以外的字不擋", sh("echo java 中文"), WIN, 0),
+    ("jdk-arg：非 Windows 不擋", sh("java -cp out BaseDump 甄試名單 out.txt"), POSIX, 0),
 ]
 for name, payload, env, want in pw_cases:
     got = run(payload, env)[0]

@@ -39,6 +39,8 @@
    config 讀不到就放行；測試用 AGILE_CREW_SSH_CONFIG 指定 config。
 17) L-014 再犯（只在 Windows 的 Bash）ssh 指令用 `<` 把本機檔案餵給遠端（`ssh.exe 別名 'bash -s' < x.sh`）→ 擋；
    Windows 的 ssh 讀 Git Bash 轉進來的 stdin 會卡住（2026-11-19）。改 scp 上傳＋bash /tmp/x.sh 或 remote_run.py。
+18) L-073 第四次（只在 Windows）Bash／PowerShell 指令直接下 javac／javap／java，同一段指令的參數有非 ASCII 字 → 擋。
+   規則 12 只看 Write 的腳本；指令裡給中文路徑一樣會被 JDK 變成「?」（交接單寫了仍再犯）。
 
 擋下＝exit 2，stderr 的說明會回給 Claude。腳本自己出錯一律放行（exit 0），不卡正常工作。
 測試：python -I ~/.claude/skills/agile-crew/hooks/test_guard_tool_input.py（每條規則都有該擋／不該擋的對照）。
@@ -109,6 +111,13 @@ def python_inline_problem(cmd):
             tok = rest[i:j]
             i = j
             if tok.startswith("--"):
+                continue
+            if tok in ("-X", "-W"):
+                # 帶參數的選項（-X utf8、-W ignore）：跳過它的參數再往後看，否則後面的 -c 會漏擋（L-042 第六次）
+                while i < len(rest) and rest[i] in " \t":
+                    i += 1
+                while i < len(rest) and rest[i] not in " \t\n;&|":
+                    i += 1
                 continue
             if tok.endswith("c") and tok[1:].isalpha():
                 while i < len(rest) and rest[i] in " \t":
@@ -544,6 +553,24 @@ def jdk_path_problem(content):
     return None
 
 
+MSG_JDK_ARG = (
+    "已擋下（自動檢查 L-073 第四次）：{why}。Windows 上的 javac／java／javap 會把中文路徑變成「?」，"
+    "報 InvalidPathException、class not found，或被當成萬用字元讀到別的檔（2026-10-28、11-06、11-27）。\n"
+    "請先把要給 JDK 的檔案複製到英文路徑（scratchpad、C:\\Temp），再用英文路徑下指令；要讀整個中文資料夾就讓程式自己列檔。"
+)
+JDK_CMD = re.compile(
+    r"""^(?:&\s*)?(?:[A-Za-z_]\w*=\S*\s+)*(?:"[^"]*[/\\]|'[^']*[/\\]|\S*[/\\])?java[pc]?(?:\.exe)?["']?(?=\s)""",
+    re.IGNORECASE)
+
+
+def jdk_arg_problem(cmd):
+    for seg in re.split(r"&&|\|\||[;|\n]", strip_heredoc_bodies(cmd)):
+        s = seg.strip().lstrip("(").strip()
+        if JDK_CMD.match(s) and any(ord(ch) > 127 for ch in s):
+            return "javac／java／javap 的參數有中文等非 ASCII 字"
+    return None
+
+
 def ps1_non_ascii_problem(content):
     if not content or content.startswith("﻿"):
         return None
@@ -562,6 +589,16 @@ def ps_case_problem(cmd):
             return f"同一段指令裡同時賦值 ${other} 和 ${name}"
     return None
 
+
+# L-028 再犯 2 次（2026-11-30）：tool_hints 的提醒跟 git push 同時送達，推送已經跑完才看到。
+# 改成擋下：指令最後要寫一行註解說明誰驗過（或是小的需求），才放行。
+GIT_PUSH_CMD = re.compile(r"\bgit\b(?:\s+-C\s+\S+)?(?:\s+-c\s+\S+)*\s+push\b")
+PUSH_ACK = re.compile(r"#\s*驗收[:：]\s*\S")
+MSG_PUSH_QA = (
+    "已擋下（L-028）：要推送了，先說明驗收。中、大的需求推之前要有獨立驗收（QA 子代理看 diff、出對抗測試），"
+    "自己跑的測試與回歸不算。驗過的話在指令最後加一段註解再推，例：`git push ... # 驗收：QA 子代理 2 輪通過`；"
+    "小的需求寫 `# 驗收：小的需求，自己實測`；使用者明講先推、之後補 QA 就寫 `# 驗收：使用者同意先推，QA 之後補`。"
+)
 
 MSG_CRLF_SED = (
     "已擋下（自動檢查 L-070）：{why} 是 CRLF 換行，Git Bash 的 `sed -i` 會讓新加的行變 LF、有時整檔的 CR 被拿掉。\n"
@@ -603,6 +640,10 @@ def main():
         hit = check_command(tool, ti.get("command") or "")
         if hit:
             print(hit[2].format(why=hit[1]), file=sys.stderr)
+            return 2
+        cmd_text = ti.get("command") or ""
+        if GIT_PUSH_CMD.search(strip_heredoc_bodies(cmd_text)) and not PUSH_ACK.search(cmd_text):
+            print(MSG_PUSH_QA, file=sys.stderr)
             return 2
         # L-070 再犯：提醒放在 tool_hints 時指令照跑，CRLF 檔被 Git Bash 的 sed -i 改成 LF（新加的行 LF、修補時整檔 CR 被拿掉）
         if tool == "Bash" and IS_WINDOWS:
@@ -656,6 +697,7 @@ def check_command(tool, cmd):
     ]
     if IS_WINDOWS:
         checks.append(("mvnw", mvnw_problem(cmd), MSG_MVNW))
+        checks.append(("jdk-arg", jdk_arg_problem(cmd), MSG_JDK_ARG))
     if tool == "PowerShell":
         # L-014 只在 PowerShell 擋：出事的是 PowerShell 5.1 吃掉雙引號；Git Bash 的單引號會原樣保留
         #（回放 30 個 session：Bash 裡這類 ssh 指令 900 多次都正常）

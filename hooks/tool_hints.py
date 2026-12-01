@@ -320,6 +320,36 @@ def login_hint(url):
     return None
 
 
+def local_command_hints(cmd, session):
+    """本地 command-hints.json 的提醒：這台電腦／公司專屬、再犯過的指令坑，在下指令當下提醒（內容不放技能）。
+    格式：[{"id": "代號", "match": "正規式", "unless": "正規式（選填）", "hint": "提醒文字"}]；
+    指令符合 match、不符合 unless 才提醒，同一個工作階段每個 id 只提醒一次。"""
+    local = os.environ.get("AGILE_CREW_LOCAL") or os.environ.get("DEV_TEAM_LOCAL") or os.path.join(os.path.expanduser("~"), ".claude", "agile-crew-local")
+    try:
+        with open(os.path.join(local, "command-hints.json"), encoding="utf-8") as f:
+            rules = json.load(f)
+    except Exception:
+        return []
+    out, state, changed = [], None, False
+    for rule in rules if isinstance(rules, list) else []:
+        try:
+            if not re.search(rule["match"], cmd) or (rule.get("unless") and re.search(rule["unless"], cmd)):
+                continue
+        except (KeyError, TypeError, re.error):
+            continue
+        rid = str(rule.get("id") or rule["match"])
+        if state is None:
+            state = load_state(session)
+        if rid in state.get("local_hinted", []):
+            continue
+        state["local_hinted"] = state.get("local_hinted", []) + [rid]
+        changed = True
+        out.append("提醒（本地規則）：" + rule.get("hint", ""))
+    if changed:
+        save_state(session, state)
+    return out
+
+
 def main():
     data = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
     event = data.get("hook_event_name", "")
@@ -406,6 +436,7 @@ def main():
                     changed = True
             if changed:
                 save_state(session, state)
+        hints += local_command_hints(cmd, session)
         if hints:
             emit(event, "\n".join(hints))
         return

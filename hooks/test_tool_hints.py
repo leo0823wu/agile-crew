@@ -11,6 +11,9 @@ HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tool_hints.py")
 tmp = tempfile.mkdtemp()
 with open(os.path.join(tmp, "login-hints.json"), "w", encoding="utf-8") as f:
     json.dump([{"match": "login.example.test", "hint": "先開帳密檔再請使用者登入"}], f, ensure_ascii=False)
+with open(os.path.join(tmp, "command-hints.json"), "w", encoding="utf-8") as f:
+    json.dump([{"id": "db-port", "match": r"sampledb-cli", "unless": "--no-defaults", "hint": "本機有兩個資料庫，加 --no-defaults"},
+               {"id": "bad-regex", "match": "([", "hint": "壞的正規式要被略過"}], f, ensure_ascii=False)
 
 
 def script(name, body):
@@ -119,6 +122,12 @@ cases = [
      {"tool_input": {"url": "https://login.example.test/#/"}}, "先開帳密檔"),
     ("瀏覽器開一般網址 → 安靜", "PreToolUse", "mcp__Claude_Browser__navigate", "", S1,
      {"tool_input": {"url": "https://docs.example.com/"}}, None),
+    # 本地 command-hints.json：符合 match 提醒、符合 unless 安靜、同工作階段同 id 只提醒一次、壞正規式不出錯
+    ("本地指令提醒：符合 → 提醒", "PreToolUse", "Bash", "sampledb-cli -uroot appdb -e 'SELECT 1'", S8, {}, "本機有兩個資料庫"),
+    ("本地指令提醒：同工作階段第二次 → 安靜", "PreToolUse", "Bash", "sampledb-cli -uroot appdb", S8, {}, None),
+    ("本地指令提醒：有 unless → 安靜", "PreToolUse", "PowerShell", "sampledb-cli --no-defaults -P3306", S9, {}, None),
+    ("本地指令提醒：PowerShell 也會提醒", "PreToolUse", "PowerShell", "sampledb-cli -uroot", S9, {}, "本機有兩個資料庫"),
+    ("本地指令提醒：不符合 → 安靜", "PreToolUse", "Bash", "ls -la", S9, {}, None),
     # L-161 遠端重啟／重建容器前檢查
     ("遠端：ssh 直接 docker restart → 提醒", "PreToolUse", "PowerShell", "ssh.exe prod 'docker restart web'", S1, {}, "L-161"),
     ("遠端：scp 上傳含 docker restart 的 .sh 再 ssh 跑 → 提醒", "PreToolUse", "PowerShell",
