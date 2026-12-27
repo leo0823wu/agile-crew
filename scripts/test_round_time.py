@@ -115,6 +115,24 @@ check("格式", RT.fmt(m) == "開發 2.7h（等使用者 1.3h、等外部 0.4h�
 check("格式解析回來", RT.parse_cell(RT.fmt(m)) == {"kind": "開發", "total": 2.7, "user": 1.3, "ext": 0.4,
                                                "work": round(2.7 - 1.3 - 0.4, 10)}, RT.parse_cell(RT.fmt(m)))
 
+# 別的工作階段傳訊息開的一輪（上層交辦、總控台）：沒有真人訊息，從那則訊息起算；中途再來一則算等外部
+def peer(m):
+    return ev(m, type="user", origin={"kind": "peer"}, message={"role": "user", "content":
+              'Another Claude session sent a message: <cross-session-message from="local_x">請接著推送</cross-session-message>'})
+
+
+sub = [human(-70, "上一個需求"), retro(-60, "乙系統 上一輪", "sprev"), text(-59), stop(-59),
+       peer(0), tool(1, "Bash", {"command": "git push"}, "s1"), result(2, "s1"), text(3), stop(3),
+       peer(23), tool(24, "Bash", {"command": "git commit -m y"}, "s2"), result(25, "s2"),
+       retro(30, "乙系統 推送", "send")]
+ms = RT.measure(save("s_sub", sub), "send")
+check("上層交辦的一輪：從別的工作階段傳來的訊息起算 30 分（以前沒有真人訊息就算不出來）", ms and hrs(ms["total"]) == 0.5 and ms["kind"] == "開發", ms)
+check("上層交辦的一輪：中途等上層再傳訊息的 20 分算等外部、不算等使用者", ms and hrs(ms["ext"]) == round(20 / 60, 2) and hrs(ms["user"]) == 0, ms)
+bg = [human(-70, "上一個需求"), retro(-60, "乙系統 上一輪", "bprev"), text(-59), stop(-59),
+      notify(0, "nobody"), tool(1, "Bash", {"command": "git status"}, "b1"), result(2, "b1"), retro(5, "乙系統 背景通知後補一列", "bend")]
+mb = RT.measure(save("s_bg", bg), "bend")
+check("只是背景工作完成通知：不當成一輪的開頭（對照組，照舊從上一輪的真人訊息起算）", mb and hrs(mb["total"]) == round(75 / 60, 2), mb)
+
 # 問答輪：只讀、沒有改檔
 qa = [human(0, "這是什麼"), tool(1, "Read", {"file_path": "C:/repo/a.java"}, "q1"), result(1, "q1"), text(2), stop(2),
       retro(5, "甲官網 問答", "qend")]
@@ -217,6 +235,64 @@ qa_line = trend.split("**小問答**")[1].splitlines()[4]
 check("趨勢：小問答 1 列標樣本不足", "| 1 |" in qa_line and "樣本不足" in qa_line, qa_line)
 all_line = trend.split("**全部**")[1].splitlines()[4]
 check("趨勢：全部 5 列、補寫不算耗時", "| 5 |" in all_line and "補寫 1 列不算耗時" in all_line, all_line)
+
+# 收尾 hook 自動記耗時（--log-session）：不改回顧紀錄，記在旁邊的 round-times.tsv
+AUTO = "開發 2.7h（等使用者 1.3h、等外部 0.4h）"
+with open(RETRO, "w", encoding="utf-8") as f:
+    f.write("# 回顧\n\n## 回顧紀錄（最新在最上面）\n\n" + HDR.replace("| 狀態 |", "| 狀態 | 耗時 |").replace("|---|\n", "|---|---|\n") +
+            "| 2026-11-03 | 甲官網 改版（後來改過字） | 糾正 0 | x | y | ✅ | 約 40 分 |\n"
+            "| 2026-11-03 | 甲官網 問答 | 糾正 0 | x | y | ✅ | |\n"
+            "| 2026-11-02 | 乙系統 上線 | 糾正 0 | x | y | ✅ | |\n")
+with open(RETRO, encoding="utf-8") as f:
+    retro_before = f.read()
+n = RT.log_session(p_dev)
+side = RT.side_rows(include_skip=True)
+check("自動記：這個工作階段寫的回顧列記一筆（回顧紀錄裡沒有的那一列不記）", n == 1 and
+      [x["text"] for x in side if x["tid"] == "tend"] == [AUTO] and [x["text"] for x in side if x["tid"] == "tprev"] == [RT.SKIP], side)
+with open(RETRO, encoding="utf-8") as f:
+    check("自動記：回顧紀錄本身一個字都沒動", f.read() == retro_before)
+check("自動記：同一個工作階段再跑一次不重複記", RT.log_session(p_dev) == 0 and len(RT.side_rows(include_skip=True)) == len(side))
+RT._side = None
+check("自動記：手寫「約 40 分」的那一列查得到自動算的耗時", RT.side_text("2026-11-03", "甲官網 改版（後來改過字）") == AUTO)
+check("自動記：沒記過的列查不到（對照組）", RT.side_text("2026-11-02", "乙系統 上線") == "")
+got = {r["what"]: r["dur"] for r in TM.retro_rows()}
+check("team_metrics：耗時欄是手寫的 → 用自動記的", (got["甲官網 改版（後來改過字）"] or {}).get("kind") == "開發", got)
+check("team_metrics：沒有自動記的列照舊是沒有耗時（對照組）", got["乙系統 上線"] is None, got)
+# --fill：工作階段紀錄找不到的列，用自動記下的；都沒有才寫 —
+RT._side_append([("2026-11-02", "乙系統 上線", "開發 1.0h（等使用者 0.1h、等外部 0.0h）", "tgone")])
+RT.fill(30, dry_run=False)
+with open(RETRO, encoding="utf-8") as f:
+    rows = [line for line in f.read().splitlines() if line.startswith("| 20")]
+check("--fill：紀錄被清掉的列用自動記下的耗時", "開發 1.0h（等使用者 0.1h、等外部 0.0h）" in rows[2], rows[2])
+check("--fill：手寫的照樣不覆蓋", "約 40 分" in rows[0], rows[0])
+# --log-all：補記舊的（耗時欄不是自動格式、工作階段紀錄還在）
+os.remove(RT.SIDE)
+RT._side = None
+done, missing = RT.log_all(30)
+side = {x["cell"]: x["text"] for x in RT.side_rows()}
+check("--log-all：手寫的那一列補記了自動算的耗時", side.get("甲官網 改版（後來改過字）") == AUTO, side)
+check("--log-all：已經有自動格式耗時的列不重複記（「甲官網 問答」剛才 --fill 填過、工作階段紀錄也還在）",
+      "| 問答 0." in rows[1] and "甲官網 問答" not in side and "乙系統 上線" not in side, (rows[1], side))
+
+# 兩個程序同時記同一個工作階段：拿到鎖之後會再讀一次，同一筆編輯只留一行
+before = len(RT.side_rows(include_skip=True))
+row = ("2026-11-02", "乙系統 上線", "開發 1.0h（等使用者 0.1h、等外部 0.0h）", "tdup")
+first, second = RT._side_append([row]), RT._side_append([row, ("-", "", RT.SKIP, "tdup2")])
+check("自動記：別的程序已經記過的編輯不再寫第二行（沒記過的照寫）",
+      first == [row] and [r[3] for r in second] == ["tdup2"] and
+      [x["tid"] for x in RT.side_rows(include_skip=True)][before:] == ["tdup", "tdup2"], (first, second))
+check("自動記：寫完鎖檔有刪掉，而且不在本地資料夾裡（那裡會被同步）", not os.path.exists(RT.H.locked(RT.SIDE).lock) and
+      os.path.normcase(os.path.dirname(RT.H.locked(RT.SIDE).lock)) == os.path.normcase(tempfile.gettempdir())
+      and not [n for n in os.listdir(RT.LOCAL) if n.endswith(".lock")], (RT.H.locked(RT.SIDE).lock, os.listdir(RT.LOCAL)))
+# 紀錄檔裡混進壞掉的位元組、欄位不足的行：讀得到其他行，不能當掉（每週指標與之後每一輪的自動記都靠它）
+with open(RT.SIDE, "ab") as f:
+    f.write(b"\xff\xfe\x00broken\n" + "只有一欄\n".encode("utf-8") + "2026-11-01\t丙專案\t開發 0.5h（等使用者 0.0h、等外部 0.0h）\ttok\r\n".encode("utf-8"))
+RT._side = None
+tids = [x["tid"] for x in RT.side_rows(include_skip=True)]
+check("自動記：紀錄檔有壞掉的位元組、欄位不足的行、CRLF 換行，其他行照樣讀得到",
+      "tdup" in tids and "tok" in tids and RT.side_text("2026-11-01", "丙專案").startswith("開發 0.5h"), tids)
+got = {r["what"]: r["dur"] for r in TM.retro_rows()}
+check("team_metrics：紀錄檔有壞掉的位元組也照樣算得出來", (got["甲官網 改版（後來改過字）"] or {}).get("kind") == "開發", got)
 
 shutil.rmtree(TMP, ignore_errors=True)
 print("failures:", fail)

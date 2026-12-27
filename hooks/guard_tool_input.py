@@ -31,6 +31,7 @@
    ssh 等背景工作做完才回、被 timeout 砍掉輸出全失（2026-10-29、11-11 兩次）。`2>&1`、`&&` 不算背景。
 14) L-162（只在 Windows 的 Bash）docker 的 `-e／--env／--build-arg 名稱=/值` 沒加 MSYS_NO_PATHCONV → 擋。
    Git Bash 把 `/app` 改寫成 `C:/Program Files/Git/app`（2026-11-06 設定檔、11-12 容器起不來，兩次）。
+   指令前或 export 設的子路徑變數（`APP_BASE_PATH=/app java …`）也會被改寫（2026-12-17 第三次）→ 一起擋。
 15) L-223 `docker rm` 刪資料庫容器（名稱含 db／mariadb／mysql／postgres／pg）卻沒帶 -v／--volumes → 擋。
    資料庫映像檔把資料放在匿名磁碟區，只刪容器資料還在；測試庫的資料會一直留在磁碟區
    （曾經隔天才發現）。
@@ -45,6 +46,11 @@
    （寫死的密碼／金鑰／token、私鑰、連線字串帳密、.env、金鑰庫、資料庫匯出檔），有就擋。
    同一段指令先 git add 或 commit -a 時連工作區一起看；假值在那一行加 `security-scan: ignore <理由>`，
    確認沒問題又不能改檔就在指令最後加 `# 機密檢查：<理由>`。不是 git repo、掃描出錯一律放行。
+20) L-020（只在 Windows）叫到 WSL 的 bash → 擋：① PowerShell 指令直接下 `bash`／`bash.exe`（PowerShell 找到的是
+   System32 的 WSL bash）② Bash／PowerShell 執行的 .py 用 subprocess 叫裸的 "bash"（`["bash", …]`、`cmd = ["bash"`、
+   `BASH = "bash"`、`run("bash x.sh")`）。WSL 看不到 C:/ 路徑、環境變數傳不進去：測試服務接到開發資料庫、
+   對照組整輪假失敗（兩次）。原本是 tool_hints 的提醒，第二次沒跳出來（腳本路徑寫成指令裡自己設的變數 `$SP/x.py`），
+   改成這裡擋，並展開指令裡的變數。技能資料夾裡的腳本不檢查；腳本確定在 Linux 跑就加註解 `# bare-bash: ok <理由>`。
 
 擋下＝exit 2，stderr 的說明會回給 Claude。腳本自己出錯一律放行（exit 0），不卡正常工作。
 測試：python -I ~/.claude/skills/agile-crew/hooks/test_guard_tool_input.py（每條規則都有該擋／不該擋的對照）。
@@ -97,11 +103,48 @@ def read_quoted(s, i):
     return "".join(buf), False
 
 
+def quoted_spans(cmd):
+    """回傳每段引號字串的 (開始, 結束)；結束是收尾引號之後的位置。"""
+    spans, i = [], 0
+    while i < len(cmd):
+        if cmd[i] in "\"'":
+            seg, closed = read_quoted(cmd, i)
+            end = i + len(seg) + (2 if closed else 1)
+            spans.append((i, end))
+            i = end
+            continue
+        i += 1
+    return spans
+
+
+SEARCH_ARG_CMD = re.compile(
+    r"^\s*(?:\w+=\S*\s+)*(?:grep|egrep|fgrep|rg|sed|awk|git\s+(?:grep|log)|Select-String|sls|findstr|echo|printf|Write-(?:Output|Host))\b",
+    re.IGNORECASE)
+
+
+def in_search_arg(cmd, spans, pos):
+    """pos 落在某段引號字串中間，而且那段是 grep／sed／echo 這類指令的參數（樣式、要印的字）→ True。"""
+    for s, e in spans:
+        if s < pos < e:
+            if "$(" in cmd[s:pos] or "`" in cmd[s:pos]:
+                return False      # echo "$(python -c ...)"：命令替換裡的 python 會真的執行
+            seg = re.split(r"[;&|\n]", strip_quoted(cmd[:s]))[-1]
+            return bool(SEARCH_ARG_CMD.search(seg))
+    return False
+
+
 def python_inline_problem(cmd):
+    spans = quoted_spans(cmd)
     for m in PY_TOKEN.finditer(cmd):
+        # python 這個字是 grep 'python3 <<<'、echo "python -c ..." 的樣式／要印的字 → 是資料不是指令（2026-12-09 誤擋）
+        #（ssh 'cd x && python3 - <<EOF' 這種遠端指令字串照擋）
+        if in_search_arg(cmd, spans, m.end() - 1):
+            continue
         rest = cmd[m.end():]
         line = rest.split("\n", 1)[0]
-        if "<<" in line:
+        # heredoc 只看這支 python 自己那一段：引號裡的字不算、接在 ; && | 後面的下一個指令不算
+        own = re.split(r"[;&|]", re.sub(r"\d*>&\d*|&>", " ", strip_quoted(line)), 1)[0]  # 2>&1 不是分段
+        if "<<" in own:
             return "用 heredoc 餵給 python"
         i = 0
         while True:
@@ -203,6 +246,10 @@ PIPE_GIT = re.compile(r"\|\s*git(?:\.exe)?\s+(?:commit|apply|am)\b", re.IGNORECA
 ANY_UTF8_WRITE = re.compile(
     r"\b(?:Set-Content|Add-Content|Out-File)\b[^\n|;]*-Encoding\s+['\"]?utf-?8\b(?!NoBOM)", re.IGNORECASE)
 GIT_COMMIT_F = re.compile(r"\bgit(?:\.exe)?\b[^\n|;]*\bcommit\b[^\n|;]*\s-F\b", re.IGNORECASE)
+# PowerShell 的 here-string 不會變成 stdin：`git commit -F - @'...'@` 把整段訊息當成 pathspec 參數，
+# 什麼都沒 commit 就報錯；改用 pipe 又會加 BOM（L-052 第四次）
+GIT_COMMIT_F_STDIN = re.compile(
+    r"\bgit(?:\.exe)?\b[^\n|;]*\bcommit\b[^\n|;]*\s(?:-F|--file)(?:\s+|=)-(?=\s|$)", re.IGNORECASE)
 MSG_BOM = (
     "已擋下（自動檢查 L-052／L-064）：{why}，Windows PowerShell 5.1 會在開頭加 BOM"
     "（javac 報 \\ufeff、commit 訊息第一個字元被污染）。\n"
@@ -218,6 +265,8 @@ def bom_problem(cmd):
         return "用 PowerShell 管線把文字 pipe 給 git"
     if ANY_UTF8_WRITE.search(cmd) and GIT_COMMIT_F.search(cmd):
         return "用 Set-Content／Out-File -Encoding utf8 寫 commit 訊息檔再 git commit -F"
+    if GIT_COMMIT_F_STDIN.search(cmd):
+        return "在 PowerShell 用 `git commit -F -` 從標準輸入讀訊息（here-string 不會送進 stdin，改用 pipe 又會加 BOM）"
     return None
 
 
@@ -358,6 +407,9 @@ def remote_bg_problem(cmd):
 # 只擋最常見、幾乎不會是檔案路徑的寫法：docker 的 `-e／--env／--build-arg 名稱=/值`（不是 // 開頭）。
 DOCKER_SLASH_ENV = re.compile(
     r"\bdocker(?:\.exe)?\b[^\n;|&]*?\s(?:-e|--env|--build-arg)[ =]['\"]?[A-Za-z_][A-Za-z0-9_]*=/(?!/)")
+# 傳給 Windows 程式（java、python、node）的環境變數也會被改寫。只認「網站子路徑」這類名稱，檔案路徑的變數本來就要改寫
+SHELL_SLASH_ENV = re.compile(
+    r"(?:^|[\s;&|(])((?:[A-Z][A-Z0-9_]*_)?(?:BASE_PATH|CONTEXT_PATH|PUBLIC_PATH|URL_PREFIX|PATH_PREFIX)=['\"]?/(?!/|[a-z]/|tmp\b|usr\b|home\b|opt\b|mnt\b)[^\s;&|]*)")
 MSG_MSYS_PATH = (
     "已擋下（自動檢查 L-162）：{why}。Git Bash 會把斜線開頭的值改寫成 `C:/Program Files/Git/...`"
     "（2026-11-12 容器因 context-path 變成 Windows 路徑而起不來）。\n"
@@ -366,10 +418,14 @@ MSG_MSYS_PATH = (
 
 
 def msys_path_problem(cmd):
-    if "MSYS_NO_PATHCONV" in cmd or "MSYS2_ARG_CONV_EXCL" in cmd:
+    if "MSYS_NO_PATHCONV" in cmd or "MSYS2_ARG_CONV_EXCL" in cmd or "MSYS2_ENV_CONV_EXCL" in cmd:
         return None
     m = DOCKER_SLASH_ENV.search(cmd)
-    return "docker 環境變數的值是斜線開頭：" + m.group(0).split()[-1] if m else None
+    if m:
+        return "docker 環境變數的值是斜線開頭：" + m.group(0).split()[-1]
+    # 單引號裡是送到別台或交給別的程式的字，不算
+    m = SHELL_SLASH_ENV.search(re.sub(r"'[^'\n]* [^'\n]*'", "''", cmd))
+    return "環境變數的值是斜線開頭：" + m.group(1) if m else None
 
 
 # L-223：資料庫映像檔（mariadb／mysql／postgres）宣告 VOLUME，`docker rm -f` 只刪容器、資料留在匿名磁碟區。
@@ -544,7 +600,8 @@ MSG_JDK_PATH = (
     "已擋下（自動檢查 L-073）：{why}。Windows 上 JDK 8 的 javap／javac 讀不了中文路徑，會報 class not found、輸出空的；"
     "比對腳本兩邊都空就被當成「一樣」（2026-10-28 兩次、2026-11-06 第三次）。\n"
     "請在腳本裡先把檔案複製到英文暫存路徑（tempfile.mkdtemp()／%TEMP%）再呼叫，並在工具輸出是空的或結束碼不是 0 時直接停；"
-    "寫好後用一組「已知不同」的對照組自測。"
+    "寫好後用一組「已知不同」的對照組自測。\n"
+    "要比對 class 的話，先用技能的 `scripts/class_diff.py`（資料夾、jar／war 都吃，已處理中文路徑與正規化），不夠用再擴充它，不要另寫一支（L-137）。"
 )
 JDK_TOOL = re.compile(r"\bjava[pc](?:\.exe)?\b")
 JDK_SAFE = re.compile(r"tempfile|mkdtemp|gettempdir|%TEMP%|\$env:TEMP|\bTEMP\b|/tmp/|ascii", re.IGNORECASE)
@@ -645,6 +702,43 @@ def native_path(p, base):
     return p if os.path.isabs(p) else os.path.join(base, p)
 
 
+def _under(rel, keep):
+    rel = rel.replace("\\", "/")
+    return any(rel == k or rel.startswith(k.rstrip("/") + "/") for k in keep)
+
+
+def explicit_add_paths(before, repo, ss):
+    """commit 前的 git add 都明確列出路徑時，回傳「那些路徑＋原本就在暫存區的檔」（相對 repo 根目錄）；
+    有 .／-A／-u／萬用字元、commit -a、解析不了，就回 None（照舊整個工作區都看）。
+    來由：別人沒追蹤的檔有測試用假密碼，這次只 add 自己的 4 個檔也被擋（2026-12-03 第二次）。"""
+    import shlex
+    adds = list(re.finditer(r"\bgit\b(?:\s+-C\s+(\"[^\"]+\"|'[^']+'|\S+))?\s+add\b([^;&|\n]*)", before))
+    if not adds:
+        return None
+    try:
+        top = os.path.realpath(ss.toplevel(repo))   # realpath：git 回長檔名、暫存資料夾常是 8.3 短檔名
+        keep = set()
+        for a in adds:
+            base = native_path(a.group(1), repo) if a.group(1) else repo
+            toks = [t for t in shlex.split(a.group(2), posix=True) if not re.match(r"^\d*[<>]", t)]
+            flags = [t for t in toks if t.startswith("-") and t != "--"]
+            paths = [t for t in toks if not t.startswith("-")]
+            if not paths or any(f in ("-A", "--all", "-u", "--update") or f.startswith("--pathspec") for f in flags):
+                return None
+            for p in paths:
+                if p in (".", "./", ":/", "*") or any(ch in p for ch in "*?[") or p.startswith(":"):
+                    return None
+                rel = os.path.relpath(os.path.realpath(native_path(p, base)), top).replace("\\", "/")
+                if rel.startswith(".."):
+                    return None
+                keep.add(rel)
+        staged, _ = ss.git(top, "diff", "--cached", "--name-only", "--no-renames", "-z")
+        keep.update(x for x in staged.split("\0") if x)
+        return keep
+    except Exception:
+        return None
+
+
 def commit_secret_problem(cmd, cwd):
     """git commit 指令 → 掃要 commit 的內容；有機密回傳說明字串。不是 git repo、掃描出錯一律放行。"""
     body = strip_heredoc_bodies(cmd)
@@ -679,12 +773,90 @@ def commit_secret_problem(cmd, cwd):
                 "結果 0 筆或逐筆確認過，再在指令最後加 `# 機密檢查：已手動掃描 0 筆`")
     except Exception:
         return None
+    if hits and worktree:
+        keep = explicit_add_paths(body[:m.start()], repo, ss)
+        if keep is not None:
+            hits = [h for h in hits if _under(h[2].rsplit(":", 1)[0], keep)]
     if not hits:
         return None
     lines = [f"- {loc}　{name}" for _, name, loc in hits[:10]]
     if len(hits) > 10:
         lines.append(f"- …另外 {len(hits) - 10} 筆")
     return "\n".join(lines)
+
+
+MSG_BARE_BASH = (
+    "已擋下（自動檢查，L-020）：{why}。Windows 上這樣叫到的 bash 是 WSL（C:\\Windows\\System32\\bash.exe），"
+    "看不到 C:/ 路徑、環境變數傳不進去（曾因此讓測試服務接到開發資料庫；對照組整輪「沒有報告」被誤判成編譯失敗）。\n"
+    "改法：寫 Git Bash 完整路徑 `C:/Program Files/Git/bin/bash.exe`（PowerShell：`& 'C:\\Program Files\\Git\\bin\\bash.exe' x.sh`），"
+    "或直接用 Bash 工具跑。真的要 WSL 就寫 `wsl`；腳本確定是在 Linux 上跑的，在腳本加一行註解 `# bare-bash: ok <理由>`。"
+)
+SKILL_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# PowerShell 指令位置上的 bash（引號裡的字串先拿掉：ssh 的遠端指令 'bash /tmp/x.sh'、完整路徑 '...\Git\bin\bash.exe' 都不算）
+# 啟動方式：& 或 Start-Process／start／saps（前面可帶不吃值的開關與 -FilePath；-ArgumentList 'bash' code 這種帶值的參數不算）
+PS_LAUNCH = r"(?:&\s*|(?:Start-Process|start|saps)(?:\s+-(?:Wait|NoNewWindow|PassThru|UseNewEnvironment|FilePath)\b)*\s+)"
+PS_BASH = re.compile(r"(?:^|[;|&(\n{])\s*" + PS_LAUNCH + r"?bash(?:\.exe)?(?=\s|$|[;|)}])", re.I)
+# 引號包起來但仍是本機啟動的：& "bash" x.sh、Start-Process -FilePath 'bash'（ssh 的遠端指令前面不是 &／Start-Process，不算）
+PS_BASH_QUOTED = re.compile(r"(?:^|[;|(\n{])\s*" + PS_LAUNCH + r"""(['"])bash(?:\.exe)?\1(?=\s|$|[;|)}])""", re.I)
+# PowerShell here-string（@' … '@、@" … "@）是資料：commit 訊息裡的 It's 會把一般的引號配對打亂
+PS_HERESTRING = re.compile(r"""@(['"])[ \t]*\r?\n[\s\S]*?\r?\n\1@""")
+# 執行 .py：python／py 加選項後的腳本路徑（可加引號、可含空白）
+PY_RUN = re.compile(r"""(?:^|[\s;&|(])["']?(?:[^\s"';&|]*[/\\])?(?:python(?:\d+(?:\.\d+)?)?|py)(?:\.exe)?["']?\s+(?:-[XWm]\s+\S+\s+|-\d+(?:\.\d+)?\s+|-[A-Za-z]+\s+)*"""
+                    r"""(?:"([^"]+?\.py)"|'([^']+?\.py)'|([^\s"'&;|()<>]+\.py))(?=[\s;&|)<>]|$)""", re.I)
+# 指令裡自己設的變數：bash 的 X="..."／X=...，PowerShell 的 $X = "..."
+SH_VAR = re.compile(r"""(?:^|[\s;&|(])(?:export\s+)?\$?([A-Za-z_]\w*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;&|"']+))""")
+# 腳本裡叫裸的 bash：清單第一個元素、指定給變數／參數、直接當指令字串傳給 subprocess／os.system
+BARE_BASH_SRC = re.compile(
+    r"""\[\s*[rbuf]{0,2}["']bash(?:\.exe)?["']"""
+    r"""|(?<![=!<>])=\s*[rbuf]{0,2}["']bash(?:\.exe)?["']"""
+    r"""|\b(?:run|call|check_call|check_output|Popen|system|popen|getoutput|getstatusoutput)\(\s*[rbuf]{0,2}["']bash(?:\.exe)?(?:["']|\s)""",
+    re.I)
+# 命中前面是這些就不是要執行：x in ["bash", "sh"]、argparse 的 default="bash"、help="..."
+BARE_BASH_NOT_RUN = re.compile(r"(?:\bin\s*|\b(?:default|help|metavar|description|choices|const|dest|prog|usage|epilog)\s*)$")
+
+
+def ps_bare_bash_problem(cmd):
+    """PowerShell 指令直接下 bash → 回傳原因。"""
+    body = PS_HERESTRING.sub("''", strip_heredoc_bodies(cmd))
+    m = PS_BASH.search(strip_quoted(body)) or PS_BASH_QUOTED.search(body)
+    return f"PowerShell 指令直接下 `{m.group(0).strip()}`" if m else None
+
+
+def expand_vars(cmd):
+    out = cmd
+    for name, a, b, c in SH_VAR.findall(cmd):
+        val = a or b or c
+        out = re.sub(r"\$(?:\{" + name + r"\}|env:" + name + r"\b|" + name + r"\b)", lambda _m, v=val: v.replace("\\", "/"), out)
+    return out
+
+
+def bare_bash_py_problem(cmd, cwd):
+    """指令執行的 .py（不在技能資料夾）用 subprocess 叫裸的 bash → 回傳原因。路徑裡的變數先用指令裡的賦值展開。"""
+    body = expand_vars(strip_heredoc_bodies(cmd))
+    for m in PY_RUN.finditer(body):
+        raw = m.group(1) or m.group(2) or m.group(3)
+        base = cwd or os.getcwd()
+        for cm in CD_CMD.finditer(body[:m.start()]):        # 跑之前最後一次 cd
+            base = native_path(cm.group(1), base)
+        path = native_path(os.path.expandvars(raw), base)
+        try:
+            if os.path.normcase(os.path.realpath(path)).startswith(os.path.normcase(os.path.realpath(SKILL_ROOT)) + os.sep):
+                continue  # 技能自己的腳本與測試（測試檔裡寫著範例）
+            if os.path.getsize(path) > 300_000:
+                continue
+            src = open(path, encoding="utf-8", errors="replace").read()
+        except Exception:
+            continue
+        if "bare-bash: ok" in src or not re.search(r"\bsubprocess\b|\bos\.(?:system|popen)\b", src):
+            continue
+        code = "\n".join("" if l.lstrip().startswith("#") else l for l in src.splitlines())  # 註解行留空行，行號才對
+        # docstring／三引號字串是說明文字（行數保留，回報的行號才對）
+        code = re.sub(r'("""|\'\'\')[\s\S]*?\1', lambda t: "\n" * t.group(0).count("\n"), code)
+        hit = next((h for h in BARE_BASH_SRC.finditer(code) if not BARE_BASH_NOT_RUN.search(code[:h.start()])), None)
+        if hit:
+            line = code[:hit.start()].count("\n") + 1
+            return f"{os.path.basename(path)} 第 {line} 行用 subprocess 叫裸的 bash（`{hit.group(0).strip()[:40]}`）"
+    return None
 
 
 def main():
@@ -694,6 +866,10 @@ def main():
         return 0
     tool = data.get("tool_name", "")
     ti = data.get("tool_input") or {}
+    try:
+        _PAYLOAD.update(data)   # 命中紀錄要用 transcript_path、session_id
+    except Exception:           # 紀錄是輔助的：這一行出任何錯（含之後有人搬動 _PAYLOAD），都不能讓下面的檢查整個不跑
+        pass
     sys.stderr.reconfigure(encoding="utf-8")
 
     if "notion" in tool.lower() and ("update-page" in tool or "create-pages" in tool):
@@ -712,6 +888,11 @@ def main():
             print(hit[2].format(why=hit[1]), file=sys.stderr)
             return 2
         cmd_text = ti.get("command") or ""
+        if IS_WINDOWS:
+            why = bare_bash_py_problem(cmd_text, data.get("cwd"))
+            if why:
+                print(MSG_BARE_BASH.format(why=why), file=sys.stderr)
+                return 2
         why = commit_secret_problem(cmd_text, data.get("cwd"))
         if why:
             print(MSG_COMMIT_SECRET.format(why=why), file=sys.stderr)
@@ -778,6 +959,8 @@ def check_command(tool, cmd):
         checks.append(("ssh", ssh_problem(cmd, tool), MSG_SSH))
         checks.append(("bom", bom_problem(cmd), MSG_BOM))
         checks.append(("ps-case", ps_case_problem(cmd), MSG_PS_CASE))
+        if IS_WINDOWS:
+            checks.append(("ps-bash", ps_bare_bash_problem(cmd), MSG_BARE_BASH))
     elif IS_WINDOWS:
         # 這兩條是 Windows 上 Git Bash 的坑；macOS／Linux 的 bash、grep、ssh 都正常，不擋
         checks.append(("grep-P", "grep -P" if GREP_P.search(strip_quoted(cmd)) else None, MSG_GREP_P))
@@ -792,10 +975,41 @@ def check_command(tool, cmd):
     return None
 
 
-if __name__ == "__main__":
+class _Tee:
+    """記下 main() 印到 stderr 的擋下訊息（命中紀錄用），同時照樣原樣印出去。"""
+
+    def __init__(self, real):
+        self.real, self.parts = real, []
+
+    def write(self, s):
+        self.parts.append(s)
+        return self.real.write(s)
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+
+def _log_hit(text):
+    """擋下一次就記一筆（hooks/hitlog.py；只記規則編號與訊息常數名稱，不記訊息內容）。出錯不影響擋下的結果。"""
     try:
-        sys.exit(main())
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import hitlog
+        hitlog.record("guard", text, _PAYLOAD, {k: v for k, v in globals().items() if k.startswith("MSG_")})
+    except Exception:
+        pass
+
+
+_PAYLOAD = {}
+
+if __name__ == "__main__":
+    _tee = _Tee(sys.stderr)
+    sys.stderr = _tee
+    try:
+        _rc = main()
     except SystemExit:
         raise
     except Exception:
         sys.exit(0)
+    if _rc == 2:
+        _log_hit("".join(_tee.parts))
+    sys.exit(_rc)

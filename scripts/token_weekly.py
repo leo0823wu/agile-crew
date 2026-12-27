@@ -6,6 +6,7 @@
 適合排程每週一跑一次（Windows 工作排程器／cron 直接執行 python）。
 
 「加權成本」算法跟 token_usage.py 一樣（未快取輸入×1＋寫快取×1.25＋讀快取×0.1＋輸出×5），只用來比大小，不是帳單金額。
+照牌價估的花費、單一動作占比、快取重寫、被叫醒的輪數、自動壓縮次數在 token_detail.py（報表會附上那一節）。
 報表只放工作階段的標題與資料夾，不放對話內容。
 """
 import collections
@@ -21,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import token_usage as tu  # noqa: E402
 
 UTC = datetime.timezone.utc
-LONG = 400000      # context 超過這個數算「對話太長」
+LONG = 200000      # context 超過這個數算「對話太長」（原本 40 萬；自動壓縮在 37 萬左右就會觸發，40 萬那一欄永遠是 0）
 
 
 def week_start(day):
@@ -179,6 +180,11 @@ def report(start, top=8, root=None):
     except Exception as ex:
         L += ["", "## 交接（接手的工作階段動手前做了什麼）", "", "- （算不出來：%s）" % ex]
     L += ["", "## 三個指標與細項（跟 token_usage.py 同一套算法）", ""] + ["- " + x for x in three_numbers(lo, hi)]
+    try:      # 照牌價估的細項與可以省的地方（L-282）；算不出來不影響其他部分
+        import token_detail
+        L += [""] + token_detail.section(lo, hi, root)
+    except Exception as ex:
+        L += ["", "## 照牌價估的花費與可以省的地方", "", "- （算不出來：%s）" % ex]
     L += ["", "## 按天", "", "| 日期 | 占比 | 加權成本 | 呼叫次數 |", "|---|---|---|---|"]
     for k in sorted(k for k in R if k[0] == "day"):
         L.append("| %s | %s | %.0fM | %d |" % (k[1], pct(R[k]["w"], T["w"]), R[k]["w"] / 1e6, R[k]["calls"]))

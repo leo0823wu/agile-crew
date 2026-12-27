@@ -20,8 +20,9 @@
 | `skill-changelog.md` | 技能改版紀錄與成效（有效／沒效） | 開工 hook 帶入待驗證的、回顧第 0 步 |
 | `writing-style.md` | 使用者的寫作習慣：每一類文件的結構、格式、用語、放哪裡，以及機器檢查的規則 | 文件寫手動筆前（`references/writing.md`）、`scripts/check_doc_style.py` |
 | `private-terms.txt` | 不能出現在技能裡的字（公司名、專案名、人名、主機、內部用語） | `scripts/check_shareable.py` |
-| `config.json` | 給 hook 用的本地路徑（`project_index` 專案總表、`work_root` 文件根目錄、`code_root` 程式碼根目錄），沒有就略過專案待辦與紀錄檢查；`record_gate` 段是收尾紀錄檢查的設定（觸發訊號、閒置切段時數、別名、忽略路徑、舊程式碼根目錄） | `hooks/session_brief.py`、`hooks/record_gate.py` |
+| `config.json` | 給 hook 用的本地路徑（`project_index` 專案總表、`work_root` 文件根目錄、`code_root` 程式碼根目錄），沒有就略過專案待辦與紀錄檢查；`record_gate` 段是收尾紀錄檢查的設定（觸發訊號、閒置切段時數、別名、忽略路徑、舊程式碼根目錄）；`lang_gate` 段是回覆語言（沒設就不檢查）；`impact_gate` 段只有 `enabled`（沒設就是開） | `hooks/session_brief.py`、`hooks/record_gate.py`、`hooks/lang_gate.py`、`hooks/impact_gate.py` |
 | `record-gate.log` | 收尾紀錄檢查每擋一次記一行（時間、工作階段、哪份紀錄），之後算成效用 | `hooks/record_gate.py` 寫 |
+| `lang-gate.log` | 收尾語言檢查每擋一次記一行（時間、工作階段、擋最後回覆或過程說明、字數），看有沒有誤擋用 | `hooks/lang_gate.py` 寫 |
 | `lesson-ids.log`、`.lesson_id.lock` | 取號紀錄與鎖 | `scripts/lesson_id.py` |
 | `scripts/` | 只適用某專案的腳本 | 需要時 |
 
@@ -42,7 +43,7 @@
 | 「（2026-10-29）又一次」這類日期與次數 | 「（某專案 2026-10-29）」裡的專案名、commit、測試類別、腳本路徑 |
 | 使用者的原話（拿掉人名、專案名） | 使用者原話裡提到的人、專案 |
 
-**一件事兩層都有用時拆開寫**：通用的做法寫進技能的那一列，具體位置與證據寫進本地（`lessons-local.md`〈本地細節〉用同一個 `L-` 編號）。
+**一件事兩層都有用時拆開寫**：通用的做法寫進技能（規則一列＋細節一段），具體位置與證據寫進本地（`lessons-local.md`〈本地細節〉用同一個 `L-` 編號）。
 **整件事只適用本地**：寫進 `lessons-local.md`〈只適用本地的經驗〉，編號用 `lesson_id.py next --local` 取 `P-` 編號（跟技能的 `L-` 分開，技能更新新增編號時不會撞號）。
 拿不準時：先寫本地，之後在定期技能優化時判斷能不能提煉成通用的。
 **改寫時同一筆資料的每個欄位要一起抽象化**：例如主機換成代稱了，同一行的 port、帳號、路徑也要一起換（只換一個欄位最常漏）。

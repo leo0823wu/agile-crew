@@ -4,6 +4,7 @@
 #   1. 容器查自己的主機名稱要多久（Oracle 等驅動會查；容器掛了主機的 /etc/hosts、DNS 又不通時，每條連線卡 10 秒，整站跟著卡）
 #   2. 設定裡的資料庫／外部主機連不連得到（容器環境變數、加上參數給的 host:port；從容器裡測，連不到再從主機測）
 #   3. docker diff：容器裡被直接改過的檔（重建容器會消失；只有 restart 才保留）
+#   3a. 只寫在容器裡、沒掛載出來的 log（存取紀錄、catalina.out…）：重建就沒了，先 docker cp 出來（L-185）
 #   3b. compose 檔是不是 CRLF 行尾（換版腳本用 sed 改 image 行時要容許 \r）
 #   4. 磁碟
 # 只讀，不改任何東西。相容 BusyBox 映像（沒有 getent／bash／nc 時自動換方法）。
@@ -60,6 +61,35 @@ else
   echo "   沒有"
 fi
 docker diff "$C" 2>/dev/null | grep -q -E '/root/\.[a-z_]*history$' && echo "   （/root 的 shell 歷史被改過：有人進過容器，要查誰做了什麼時先 docker cp 保存）"
+
+echo "-- 3a. 只在容器裡的 log（重建會消失）"
+# 第 3 項把 log 當雜訊排除了，但查問題要的就是它：重建前沒複製，舊容器的存取紀錄跟著刪掉（L-185 再犯）。
+# docker diff 列的是容器可寫層：容器跑起來後才寫的檔，不在 image、也不在掛載的資料夾裡，重建就沒了
+# 候選：可寫層裡新增／改過、看起來是 log 的路徑，去掉掛載點底下的、去掉「底下還有東西」的資料夾本身
+CAND=$(docker diff "$C" 2>/dev/null | awk '$1 == "A" || $1 == "C" { sub(/^[AC] /, ""); print }' \
+  | grep -E '/logs?/|access[_.-]?log|\.log(\.[0-9-]+)*(\.gz)?$|\.out$' \
+  | awk -v mnt=" $MNT " '{ n = split(mnt, m, " "); for (i = 1; i <= n; i++) if ($0 == m[i] || index($0, m[i] "/") == 1) next; print }' \
+  | sort | awk '{ p[NR] = $0 } END { for (i = 1; i <= NR; i++) if (!(i < NR && index(p[i + 1], p[i] "/") == 1)) print p[i] }')
+# 每個檔的大小（容器在跑才量得到；停著的容器 docker cp 一樣能複製，只是不知道大小）
+LOGF=$(printf '%s\n' "$CAND" | grep . | docker exec -i "$C" sh -c 'while read -r f; do [ -f "$f" ] && echo "$(wc -c < "$f") $f"; done' 2>/dev/null)
+[ -z "$LOGF" ] && [ -n "$CAND" ] && LOGF=$(printf '%s\n' "$CAND" | sed 's/^/-1 /')
+if [ -n "$LOGF" ]; then
+  # 依所在資料夾分組：檔數、大小（第一欄是大小，其餘是路徑，路徑可以有空白）
+  LGRP=$(echo "$LOGF" | awk '{ sz = $1; p = $0; sub(/^ *-?[0-9]+ /, "", p); d = p; sub(/\/[^\/]*$/, "", d); if (d == "") d = "/"
+      n[d]++; if (sz < 0) u[d] = 1; else s[d] += sz }
+    END { for (d in n) printf "%s\t%d\t%s\n", d, n[d], (d in u) ? "大小不明（容器沒在跑）" : sprintf("%.1f MB", s[d] / 1048576) }' | sort)
+  echo "$LGRP" | awk -F '\t' '{ printf "   %s：%d 個檔、%s\n", $1, $2, $3 }'
+  STAMP=$(date +%Y%m%d_%H%M)
+  # 印出的指令要能直接貼：來源用單引號（路徑有 $、反引號、" 也不會被 shell 展開），目的地只留英數
+  sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+  CPS=$(echo "$LGRP" | cut -f1 | while IFS= read -r d; do printf '\n     docker cp %s ./%s_%s_%s' "$(sq "$C:$d")" "$C" "$(printf '%s' "$d" | sed 's/^\///; s/[^A-Za-z0-9._-]/_/g')" "$STAMP"; done)
+  w "有 $(echo "$LOGF" | wc -l) 個 log 檔只在容器裡（沒掛載出來）：restart 會保留，重建會消失。重建前先複製到主機、核對檔數再重建：$CPS
+   要長期留著就把這個資料夾掛載到主機（compose volumes）"
+else
+  echo "   沒有"
+fi
+LT=$(docker inspect -f '{{.HostConfig.LogConfig.Type}}' "$C" 2>/dev/null)
+case $LT in json-file|local) echo "   ℹ docker logs（$LT）也跟著容器：重建後舊容器的輸出會清掉，要留就先 docker logs --timestamps $C > ${C}_stdout_$(date +%Y%m%d_%H%M).log";; esac
 
 echo "-- 3b. compose 檔的行尾"
 # 2026-11-13：正式機 compose 是 CRLF，換版腳本用 "image: X$" 比對抓不到（本機 Git Bash 會吃掉 CR，本機模擬測不出來，L-070）

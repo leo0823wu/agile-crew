@@ -38,6 +38,18 @@ cases = [
     ("python 跑腳本", sh("python -I seed_local_member.py"), 0),
     ("cd 後跑腳本", sh('cd "/c/tmp" && python -I rec.py'), 0),
     ("python heredoc", sh("python - <<'EOF'\nprint(1)\nEOF"), 2),
+    ("python3 heredoc 沒引號", sh("python3 <<EOF\nprint(1)\nEOF"), 2),
+    ("python here-string", sh("python3 <<< 'print(1)'"), 2),
+    ("heredoc 後面再接指令照擋", sh("python3 - <<'EOF' && echo ok\nprint(1)\nEOF"), 2),
+    ("引號內多行的 python heredoc 照擋", sh("docker exec app sh -c \"python3 - <<EOF\nprint(1)\nEOF\""), 2),
+    ("遠端指令字串裡的 python heredoc 照擋", sh("docker exec app sh -c 'cd /x && python3 - <<'\"'\"'EOF'\"'\"' import os'"), 2),
+    ("python - 2>&1 <<EOF 照擋", sh("python - 2>&1 <<'PYEOF' | grep -v warn\nprint(1)\nPYEOF"), 2),
+    ("echo 裡的命令替換 python -c 照擋", sh('echo "結果 $(python -c "import sys;print(\'x\')" a.txt)"'), 2),
+    # 2026-12-09 誤擋：grep 樣式裡寫 python <<<、跑完腳本再 grep '<<<'
+    ("grep 樣式裡有 python3 <<< 不擋", sh("grep -rn 'python3 <<<' docs/"), 0),
+    ("grep 雙引號樣式裡有 python <<< 不擋", sh('grep -n "python <<< " README.md'), 0),
+    ("跑完腳本再 grep <<< 不擋", sh("python -I scan.py && grep -n '<<<' out.txt"), 0),
+    ("跑腳本參數裡有 << 不擋", sh("python -I scan.py --pattern '<<EOF'"), 0),
     ("含空白路徑的 python.exe", sh("\"/c/Program Files/Python/python.exe\" -c \"print('a')\""), 2),
     ("py -3 -c", sh("py -3 -c \"print('x')\""), 2),
     ("python3 -Ic 合併旗標", sh("python3 -Ic \"print('x')\""), 2),
@@ -106,6 +118,11 @@ cases = [
     ("Set-Content utf8 寫訊息檔後 git commit -F", sh("Set-Content -Encoding utf8 -Path $m -Value \"docs: x\"; git -C $p commit -q -F $m", "PowerShell"), 2),
     ("Out-File utf8 寫 msg.txt 後 git commit -F", sh("$t | Out-File msg.txt -Encoding utf8; git commit -F msg.txt", "PowerShell"), 2),
     ("Write 寫好訊息檔再 git commit -F 不擋", sh("git -C $p commit -q -F $m", "PowerShell"), 0),
+    # L-052 第四次：PowerShell here-string 接在 git commit -F - 後面，被當成 pathspec，什麼都沒 commit
+    ("here-string 給 git commit -F -", sh("cd $p; git commit -q -F - @'\nfix: x\n\nbody\n'@; git log -1", "PowerShell"), 2),
+    ("git commit --file=- 也擋", sh("git commit --file=- @'\nfix: x\n'@", "PowerShell"), 2),
+    ("訊息檔名以 - 開頭不擋", sh("git commit -F -msg.txt", "PowerShell"), 0),
+    ("Bash 的 heredoc 給 git commit -F - 不擋", sh("git commit -F - <<'EOF'\nfix: x\nEOF"), 0),
     ("寫 txt 不 commit 不擋", sh("Set-Content -Encoding utf8 -Path notes.txt -Value $s; Get-Content notes.txt", "PowerShell"), 0),
     ("WriteAllText 無 BOM", sh("[IO.File]::WriteAllText($p, $t, (New-Object Text.UTF8Encoding $false))", "PowerShell"), 0),
     ("Set-Content 不指定 utf8（ASCII 內容）", sh("Set-Content a.txt 'x'", "PowerShell"), 0),
@@ -214,6 +231,12 @@ pw_cases += [
     ("msys-path：docker run -e APP_BASE_PATH=/app（11/12 事故原型）", sh('docker run -d --name t -p 1:2 -e APP_BASE_PATH=/app -e X="$U" img:v1'), WIN, 2),
     ("msys-path：--build-arg BASE=/app", sh("docker build --build-arg BASE=/app -t a ."), WIN, 2),
     ("msys-path：加 MSYS_NO_PATHCONV 不擋", sh("MSYS_NO_PATHCONV=1 docker run -e APP_BASE_PATH=/app img"), WIN, 0),
+    ("msys-path：export APP_BASE_PATH=/app 起站（12/17 事故原型）", sh("cd x; export APP_BASE_PATH=/app; bash run_jar.sh a.jar"), WIN, 2),
+    ("msys-path：APP_BASE_PATH=/app java", sh("APP_BASE_PATH=/app java -jar a.jar"), WIN, 2),
+    ("msys-path：環境變數加 MSYS2_ENV_CONV_EXCL 不擋", sh("export MSYS2_ENV_CONV_EXCL='*' APP_BASE_PATH=/app; java -jar a.jar"), WIN, 0),
+    ("msys-path：JAVA_HOME 是檔案路徑不擋", sh('export JAVA_HOME="/c/Program Files/jdk"; ./mvnw -q test'), WIN, 0),
+    ("msys-path：BASE_PATH 是磁碟路徑不擋", sh("BASE_PATH=/c/work/x python a.py"), WIN, 0),
+    ("msys-path：送到遠端的字串不擋", sh("/c/Windows/System32/OpenSSH/ssh.exe known 'cd /x && APP_BASE_PATH=/app ./run.sh'"), WIN, 0),
     ("msys-path：值不是斜線開頭不擋", sh("docker run -e SERVER_PORT=8080 -e U='jdbc:mysql://db/x' img"), WIN, 0),
     ("msys-path：// 開頭不擋", sh("docker run -e P=//server/share img"), WIN, 0),
     ("msys-path：-v 掛載路徑不擋", sh("docker run -v /c/data:/data img"), WIN, 0),
@@ -275,11 +298,92 @@ pw_cases += [
     ("jdk-arg：javadoc／javaw 以外的字不擋", sh("echo java 中文"), WIN, 0),
     ("jdk-arg：非 Windows 不擋", sh("java -cp out BaseDump 甄試名單 out.txt"), POSIX, 0),
 ]
+# 規則 20（L-020）：叫到 WSL 的 bash。腳本放在暫存資料夾（技能資料夾裡的不檢查）
+_bb = tempfile.mkdtemp()
+_BB = {
+    "bare_list.py": "import subprocess\np = subprocess.run([\"bash\", \"-c\", 'export X=1; ./mvnw -q test'])\n",
+    "assign_list.py": "import subprocess\ncmd = [\"bash\", \"-c\", \"echo hi\"]\nsubprocess.run(cmd)\n",
+    "const.py": "import subprocess\nBASH = 'bash'\nsubprocess.run([BASH, 'run.sh'])\n",
+    "kwarg.py": "import subprocess\nsubprocess.run('x.sh', executable='bash.exe')\n",
+    "string_cmd.py": "import os\nos.system(\"bash run_tests.sh > out.txt\")\n",
+    "git_full.py": "import subprocess\nsubprocess.run([r\"C:\\Program Files\\Git\\bin\\bash.exe\", \"x.sh\"])\n",
+    "remote.py": "import subprocess\nsubprocess.run([\"ssh.exe\", \"host\", \"bash /tmp/x.sh; rm -f /tmp/x.sh\"])\n",
+    "compare.py": "import os, subprocess\nif os.environ.get('SHELL') == 'bash':\n    subprocess.run(['git', 'status'])\n",
+    "comment.py": "import subprocess\n# 不要寫 subprocess.run([\"bash\", ...])，會跑到 WSL\nsubprocess.run([\"git\", \"status\"])\n",
+    "marker.py": "import subprocess\n# bare-bash: ok 這支上傳到 Linux 主機跑\nsubprocess.run([\"bash\", \"x.sh\"])\n",
+    "no_subprocess.py": "print(['bash', 'x'])\n",
+    "has space.py": "import subprocess\nsubprocess.run(['bash', 'x.sh'])\n",
+    "in_list.py": "import subprocess, sys\nif sys.argv[1] in [\"bash\", \"sh\"]:\n    subprocess.run(['git', 'status'])\n",
+    "argparse_default.py": "import argparse, subprocess\nap = argparse.ArgumentParser()\nap.add_argument('--shell', default=\"bash\", help='用哪個 shell')\n",
+    "docstring.py": "\"\"\"用法範例：\n    subprocess.run([\"bash\", \"x.sh\"])  # 不要這樣寫\n\"\"\"\nimport subprocess\nsubprocess.run(['git', 'status'])\n",
+    "comment_then_real.py": "import subprocess\n# 一\n# 二\n# 三\nsubprocess.run([\"bash\", \"x.sh\"])\n",
+    "docstring_then_real.py": "\"\"\"說明\n多行\n\"\"\"\nimport subprocess\nx = 1\nsubprocess.run([\"bash\", \"x.sh\"])\n",
+}
+for _n, _t in _BB.items():
+    with open(os.path.join(_bb, _n), "w", encoding="utf-8") as _f:
+        _f.write(_t)
+_bbu = _bb.replace("\\", "/")
+def shcwd(cmd, tool="Bash", cwd=None):
+    return {"tool_name": tool, "tool_input": {"command": cmd}, "cwd": cwd or tempfile.gettempdir()}
+pw_cases += [
+    ("bare-bash：12-09 事故原型（路徑是指令裡設的變數 $SP、輸出導向）",
+     shcwd(f'SP="{_bbu}"; python -X utf8 -I "$SP/bare_list.py" > "$SP/x.log" 2>&1; echo "exit=$?" >> "$SP/x.log"'), WIN, 2),
+    ("bare-bash：-X utf8＋導向直接寫路徑", shcwd(f'python -X utf8 -I "{_bbu}/bare_list.py" > out.log 2>&1'), WIN, 2),
+    ("bare-bash：${SP} 寫法", shcwd(f'SP={_bbu}; python -I "${{SP}}/bare_list.py"'), WIN, 2),
+    ("bare-bash：cd 之後跑相對路徑", shcwd(f'cd "{_bbu}" && python -I bare_list.py'), WIN, 2),
+    ("bare-bash：清單先指定給變數 cmd = [\"bash\"", shcwd(f'python -I "{_bbu}/assign_list.py"'), WIN, 2),
+    ("bare-bash：BASH = 'bash' 常數", shcwd(f'python -I "{_bbu}/const.py"'), WIN, 2),
+    ("bare-bash：executable='bash.exe'", shcwd(f'python -I "{_bbu}/kwarg.py"'), WIN, 2),
+    ("bare-bash：os.system(\"bash x.sh\")", shcwd(f'python -I "{_bbu}/string_cmd.py"'), WIN, 2),
+    ("bare-bash：檔名有空白", shcwd(f'python -I "{_bbu}/has space.py"'), WIN, 2),
+    ("bare-bash：PowerShell 跑也擋", shcwd(f'python -X utf8 -I "{_bb}\\bare_list.py"', "PowerShell"), WIN, 2),
+    ("bare-bash：PowerShell 變數 $SP = ...", shcwd(f'$SP = "{_bb}"; python -I "$SP\\bare_list.py"', "PowerShell"), WIN, 2),
+    ("bare-bash：Git Bash 完整路徑不擋", shcwd(f'python -I "{_bbu}/git_full.py"'), WIN, 0),
+    ("bare-bash：ssh 的遠端指令字串不擋", shcwd(f'python -I "{_bbu}/remote.py"'), WIN, 0),
+    ("bare-bash：== 'bash' 比較不擋", shcwd(f'python -I "{_bbu}/compare.py"'), WIN, 0),
+    ("bare-bash：註解裡寫的不擋", shcwd(f'python -I "{_bbu}/comment.py"'), WIN, 0),
+    ("bare-bash：加 bare-bash: ok 註解不擋", shcwd(f'python -I "{_bbu}/marker.py"'), WIN, 0),
+    ("bare-bash：沒用 subprocess 不擋", shcwd(f'python -I "{_bbu}/no_subprocess.py"'), WIN, 0),
+    ("bare-bash：只是 cat 腳本不擋", shcwd(f'cat "{_bbu}/bare_list.py"'), WIN, 0),
+    ("bare-bash：非 Windows 不擋", shcwd(f'python -I "{_bbu}/bare_list.py"'), POSIX, 0),
+    ("ps-bash：PowerShell 直接下 bash -c", sh('bash -c "echo hi"', "PowerShell"), WIN, 2),
+    ("ps-bash：cd 之後 bash run.sh", sh("Set-Location C:\\x; bash run.sh", "PowerShell"), WIN, 2),
+    ("ps-bash：& bash.exe", sh("& bash.exe x.sh", "PowerShell"), WIN, 2),
+    ("ps-bash：Start-Process bash", sh("Start-Process bash -ArgumentList 'x.sh'", "PowerShell"), WIN, 2),
+    ("ps-bash：Git Bash 完整路徑不擋", sh("& 'C:\\Program Files\\Git\\bin\\bash.exe' x.sh", "PowerShell"), WIN, 0),
+    ("ps-bash：ssh 遠端 'bash /tmp/x.sh' 不擋", sh("ssh.exe host 'bash /tmp/x.sh; rm -f /tmp/x.sh'", "PowerShell"), WIN, 0),
+    ("ps-bash：ssh 遠端 'cd /srv; bash run.sh' 不擋", sh("ssh.exe host 'cd /srv; bash run.sh'", "PowerShell"), WIN, 0),
+    ("ps-bash：Get-Process bash 不擋", sh("Get-Process bash | Stop-Process", "PowerShell"), WIN, 0),
+    ("ps-bash：Get-Command bash 不擋", sh("(Get-Command bash -All).Source", "PowerShell"), WIN, 0),
+    ("ps-bash：wsl bash 明寫 WSL 不擋", sh("wsl bash -c ls", "PowerShell"), WIN, 0),
+    ("ps-bash：Bash 工具的 bash 是 Git Bash 不擋", sh("bash x.sh"), WIN, 0),
+    ("ps-bash：非 Windows 不擋", sh("bash x.sh", "PowerShell"), POSIX, 0),
+    ("ps-bash：start（Start-Process 別名）", sh("start bash x.sh", "PowerShell"), WIN, 2),
+    ("ps-bash：Start-Process -Wait -FilePath bash", sh("Start-Process -Wait -FilePath bash -ArgumentList 'x.sh'", "PowerShell"), WIN, 2),
+    ("ps-bash：Start-Process -NoNewWindow bash", sh("Start-Process -NoNewWindow bash x.sh", "PowerShell"), WIN, 2),
+    ("ps-bash：& \"bash\" 引號包起來", sh('& "bash" x.sh', "PowerShell"), WIN, 2),
+    ("ps-bash：Start-Process -FilePath 'bash.exe'", sh("Start-Process -FilePath 'bash.exe' -ArgumentList 'x.sh'", "PowerShell"), WIN, 2),
+    ("ps-bash：here-string 提交訊息裡 It's＋bash 開頭的行不擋",
+     sh("git commit -m @'\nIt's done\nbash scripts now run in Git Bash\n'@", "PowerShell"), WIN, 0),
+    ("ps-bash：here-string 之後真的下 bash 照擋", sh("$m = @'\nIt's fine\n'@\nbash x.sh", "PowerShell"), WIN, 2),
+    ("ps-bash：Start-Process 開別的程式不擋", sh("Start-Process -Wait notepad.exe 'bash.txt'", "PowerShell"), WIN, 0),
+    ("ps-bash：-ArgumentList 'bash' 開別的程式不擋", sh("Start-Process -ArgumentList 'bash' code", "PowerShell"), WIN, 0),
+    ("ps-bash：-WorkingDirectory bash 開別的程式不擋", sh("Start-Process -WorkingDirectory bash notepad", "PowerShell"), WIN, 0),
+    ("bare-bash：x in [\"bash\", \"sh\"] 不擋", shcwd(f'python -I "{_bbu}/in_list.py"'), WIN, 0),
+    ("bare-bash：argparse default=\"bash\" 不擋", shcwd(f'python -I "{_bbu}/argparse_default.py"'), WIN, 0),
+    ("bare-bash：docstring 裡的範例不擋", shcwd(f'python -I "{_bbu}/docstring.py"'), WIN, 0),
+    ("bare-bash：docstring 之後真的叫照擋", shcwd(f'python -I "{_bbu}/docstring_then_real.py"'), WIN, 2),
+]
 for name, payload, env, want in pw_cases:
     got = run(payload, env)[0]
     ok = got == want
     fail += not ok
     print("PASS" if ok else "FAIL", name, got)
+# 規則 20 擋下訊息的行號：前面有註解行時要照原檔算
+_rc, _err = run(shcwd(f'python -I "{_bbu}/comment_then_real.py"'), WIN)
+_ok = _rc == 2 and "第 5 行" in _err
+fail += not _ok
+print("PASS" if _ok else "FAIL", "bare-bash：前面有註解行，回報的行號照原檔（第 5 行）", _rc)
 # 規則 19：git commit 前擋機密（真的建一個 git repo）
 import shutil
 _repo_root = tempfile.mkdtemp(prefix="guard_commit_")
@@ -326,6 +430,14 @@ try:
     _w(ignored, "src/A.java", f'String password = "{_FAKE}"; // security-scan: ignore 測試假值\n')
     _git(ignored, "add", ".")
     other = tempfile.mkdtemp(prefix="guard_nogit_")
+    # 別人沒追蹤的檔有假密碼，這次只 add 指定的乾淨檔（2026-12-03 第二次被誤擋）
+    partial = _fresh_repo("partial")
+    _w(partial, "src/App.java", "class App {}\n")
+    _w(partial, "other/SecretTest.java", f'String password = "{_FAKE}";\n')  # security-scan: ignore 測試假值（_FAKE）
+    partial_staged = _fresh_repo("partial_staged")   # 機密已在暫存區，再 add 別的檔也要擋
+    _w(partial_staged, "conf/app.properties", f"spring.datasource.password={_FAKE}\n")
+    _git(partial_staged, "add", ".")
+    _w(partial_staged, "src/App.java", "class App {}\n")
     LOCAL_ENV = {"AGILE_CREW_LOCAL": _local}
     commit_cases = [
         ("機密：暫存區有明碼密碼擋", shc('git commit -m "加設定"', staged), 2),
@@ -351,6 +463,14 @@ try:
         ("機密：cd 不在最前面也擋", shc(f'export A=1 && cd "{staged}" && git commit -m "x"', other), 2),
         ("機密：放行註解藏在 commit 訊息裡不算", shc('git commit -m "x # 機密檢查：y"', staged), 2),
         ("機密：commit-tree 不檢查", shc("git commit-tree HEAD^{tree} -m x", staged), 0),
+        # git add 明確列出檔名：只看那些檔＋原本就在暫存區的
+        ("機密：add 指定乾淨檔，別人沒追蹤的機密檔不算", shc('git add -- src/App.java 2>/dev/null && git commit -m "x"', partial), 0),
+        ("機密：add 指定的檔裡有機密照擋", shc('git add src/App.java other/SecretTest.java && git commit -m "x"', partial), 2),
+        ("機密：add 資料夾包到機密檔照擋", shc('git add other && git commit -m "x"', partial), 2),
+        ("機密：add . 照舊全看", shc('git add . && git commit -m "x"', partial), 2),
+        ("機密：add 萬用字元照舊全看", shc('git add "*.java" && git commit -m "x"', partial), 2),
+        ("機密：add -u 照舊全看", shc('git add -u src/App.java && git commit -m "x"', partial), 2),
+        ("機密：暫存區已有機密、再 add 別的檔照擋", shc('git add src/App.java && git commit -m "x"', partial_staged), 2),
     ]
     for name, payload, want in commit_cases:
         got, err = run(payload, LOCAL_ENV)
@@ -373,6 +493,29 @@ finally:
     shutil.rmtree(_repo_root, ignore_errors=True)
     shutil.rmtree(_local, ignore_errors=True)
 
+# 命中紀錄（hooks/hitlog.py）：擋下一次記一筆；只在有工作階段紀錄檔時記；不記訊息內容；擋下的訊息照樣原樣印出
+_hit_local = tempfile.mkdtemp()
+_trans = os.path.join(_hit_local, "s.jsonl")
+open(_trans, "w").close()
+_hits = os.path.join(_hit_local, "hook-hits.log")
+_env = dict(WIN, AGILE_CREW_LOCAL=_hit_local)
+code, err = run(dict(sh("grep -P 'a\\d' secret-name.txt"), transcript_path=_trans, session_id="sess-1"), _env)
+_lines = open(_hits, encoding="utf-8").read().splitlines() if os.path.exists(_hits) else []
+ok = code == 2 and "L-046" in err and len(_lines) == 1 and _lines[0].split("\t")[1:] == ["guard", "L-046", "sess-1", "MSG_GREP_P"] \
+    and "secret-name" not in _lines[0]
+fail += not ok
+print("PASS" if ok else "FAIL", "命中紀錄：擋下一次記一筆（編號、工作階段、常數名稱），訊息照樣印出", _lines or err[:80])
+code, err = run(sh("grep -P 'a\\d' x.txt"), _env)
+ok = code == 2 and len(open(_hits, encoding="utf-8").read().splitlines()) == 1
+fail += not ok
+print("PASS" if ok else "FAIL", "命中紀錄：沒有工作階段紀錄檔（測試、回放）不記，照樣擋")
+code, err = run(dict(sh("git status"), transcript_path=_trans, session_id="sess-1"), _env)
+ok = code == 0 and len(open(_hits, encoding="utf-8").read().splitlines()) == 1
+fail += not ok
+print("PASS" if ok else "FAIL", "命中紀錄：沒擋下的指令不記（對照組）")
+shutil.rmtree(_hit_local, ignore_errors=True)
+
 print("sample message:", run(sh("python -I -c \"print('x')\""))[1].splitlines()[0])
 print("sample message:", run(edit("abc", "abc "))[1].splitlines()[0])
 print("failures:", fail)
+sys.exit(1 if fail else 0)

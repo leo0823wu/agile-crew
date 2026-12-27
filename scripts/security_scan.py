@@ -164,10 +164,15 @@ def label_value(key, v):
     return v2.isalpha() and (v2 == k2 or k2.endswith(v2) or v2 in ('password', 'passwd', 'secret', 'token', 'key', 'pwd'))
 
 
+def fetch_option(key, val):
+    """瀏覽器 fetch 送不送 cookie 的設定（credentials: 'same-origin'），不是帳密。"""
+    return key.lower() == 'credentials' and val.strip().strip('"\'') in ('same-origin', 'include', 'omit')
+
+
 def secret_assignment(key, op, val):
     """key＝值 像寫死的機密。名稱只靠尾段 key／token 判定（storageKey、row-key、DATA_KEY）時，值要像隨機字串才算；
     只有一段的全大寫常數（KEY、SEED）不在此限。"""
-    if not secret_key_name(key, op) or not plain_value(val) or ENV_REF.search(val) or label_value(key, val):
+    if not secret_key_name(key, op) or not plain_value(val) or ENV_REF.search(val) or label_value(key, val) or fetch_option(key, val):
         return False
     single_const = key.isupper() and len([p for p in re.split(r'[._\-]+', key) if p]) == 1
     if not SECRET_WORD.search(key) and not single_const and not looks_random(val):
@@ -309,6 +314,10 @@ def sql_concat(line):
 MYBATIS_DOLLAR = re.compile(r'\$\{\s*\w')
 MYBATIS_ANNOT = re.compile(r'@(Select|Update|Insert|Delete)\s*\(')   # 寫在 Java 註解裡的 SQL
 XSS = re.compile(r'\bv-html\s*=|\.(inner|outer)HTML\s*[+]?=|\bth:utext\s*=|dangerouslySetInnerHTML|\{!!|\|\s*safe\b|document\.write(ln)?\s*\(|@Html\.Raw\s*\(')
+# 「任意字＋機密關鍵字＋任意字」前後都沒上限：關鍵字重複出現的長內容會反覆重試（L-274）。
+# 後面那段寫成不回頭的 *+／++，或關鍵字放在 (?=…) 裡先看一眼的，不算。
+_OPEN = r'(?:\[[^\]]+\]|\\{1,2}w|\.)[*+](?![+?])'
+SLOW_MASK = re.compile(_OPEN + r'(?:\((?:\?:)?[^()]*(?:passw|pwd|secret|token)[^()]*\)|(?:password|passwd|passw|pwd|secret|token))' + _OPEN, re.I)
 CORS_ANY = re.compile(r'@CrossOrigin\s*\(\s*(origins\s*=\s*)?["\']\*["\']|allowedOrigins\s*\(\s*["\']\*["\']|addAllowedOrigin\s*\(\s*["\']\*["\']'
                       r'|Access-Control-Allow-Origin["\']\s*,\s*["\']\*|\bAllowAnyOrigin\s*\(')
 
@@ -380,6 +389,7 @@ RULES = [
     ('🟡', 'MyBatis ${} 直接拼進 SQL（改 #{}，欄位名用白名單）', lambda l, c: (c['mapper'] or bool(MYBATIS_ANNOT.search(l))) and bool(MYBATIS_DOLLAR.search(l)), False, True),
     ('🟡', '直接輸出 HTML（XSS 風險）', lambda l, c: bool(XSS.search(l)), False, True),
     ('🟡', 'CORS 允許所有來源', lambda l, c: bool(CORS_ANY.search(l)), False, True),
+    ('🟡', '遮機密的正規式可能很慢（關鍵字前後都沒上限；拿最長內容限時測）', lambda l, c: not c['config'] and bool(SLOW_MASK.search(l)), False, True),
 ]
 
 
@@ -679,6 +689,34 @@ def scan(repo, mode='diff', base=None, secrets_only=False, rules=None, stats=Non
         _DEADLINE = None
 
 
+DRUID_STARTER = re.compile(r'druid-spring-boot-starter(?:</artifactId>\s*<version>|:)\s*(\d+)\.(\d+)\.(\d+)')
+DRUID_OFF = re.compile(r'(?m)^(?!\s*#).*stat-?view-?servlet\.enabled\s*[=:]\s*["\']?false', re.I)
+DRUID_OFF_YAML = re.compile(r'(?m)^\s*stat-?view-?servlet\s*:\s*\n(?:\s*#.*\n)*\s*enabled\s*:\s*["\']?false', re.I)
+
+
+def druid_default_on(repo):
+    """Druid starter 1.1.9 以下不寫設定就會開監控頁，逐行規則看不到「沒寫」。回傳依賴檔的 檔案:行號。"""
+    found, off = [], False
+    for root, dirs, files in os.walk(repo):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        for f in files:
+            low, p = f.lower(), os.path.join(root, f)
+            build = low == 'pom.xml' or low.endswith(('.gradle', '.gradle.kts'))
+            conf = low.startswith(('application', 'bootstrap')) and low.endswith(('.properties', '.yml', '.yaml'))
+            if not (build or conf):
+                continue
+            with open(p, encoding='utf-8', errors='replace') as h:
+                text = h.read()
+            if conf:
+                off = off or bool(DRUID_OFF.search(text) or DRUID_OFF_YAML.search(text))
+                continue
+            for m in DRUID_STARTER.finditer(text):
+                if tuple(map(int, m.groups())) <= (1, 1, 9):
+                    line = text.count('\n', 0, m.start()) + 1
+                    found.append(f'{os.path.relpath(p, repo)}:{line}'.replace('\\', '/'))
+    return [] if off else found
+
+
 def _scan(repo, mode, base, secrets_only, rules, stats, max_files):
     rules = rules if rules is not None else RULES + load_local_rules()
     key_rules = [r for r in rules if r[1] in KEY_ONLY_RULES]
@@ -728,6 +766,9 @@ def _scan(repo, mode, base, secrets_only, rules, stats, max_files):
             only_secrets = True
         for sev, name, i in scan_text(rel, text, only, only_secrets, rules):
             hits.append((sev, name, f'{rel}:{i}'))
+    if not secrets_only:
+        hits += [('🔴', 'Druid 監控頁預設開著（starter 1.1.9 以下沒寫關閉；設 stat-view-servlet.enabled=false）', loc)
+                 for loc in druid_default_on(repo)]
     hits.sort(key=lambda h: ('🔴🟡⚪'.find(h[0][:1]) if h[0][:1] in '🔴🟡⚪' else 9, h[1], h[2]))
     return hits, n
 

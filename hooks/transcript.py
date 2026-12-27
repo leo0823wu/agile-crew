@@ -9,9 +9,9 @@
 - notify ：不是真人開的一輪（背景工作完成通知 task-notification、別的工作階段傳來的訊息 peer…），text 放前 300 字
 - tool   ：工具呼叫（assistant 內容的 tool_use），name、inp、tid（tool_use id）
 - result ：工具結果（user 內容的 tool_result），tid 是對應的 tool_use id（results=False 時不讀，快很多）
-- text   ：Claude 給使用者看的文字（assistant 內容的 text），text 放前 300 字
+- text   ：Claude 給使用者看的文字（assistant 內容的 text），text 放前 4000 字（lang_gate.py 判斷回覆語言用）
 - stop   ：一輪結束（system / stop_hook_summary）
-- hookfb ：Stop hook 擋下的回饋（"Stop hook feedback:"，text 放全文）。真實紀錄的順序是「hookfb → stop」：
+- hookfb ：Stop hook 擋下的回饋（"Stop hook feedback:"，text 放前 8000 字：好幾條檢查一起擋時，後面那條的標記也要讀得到）。真實紀錄的順序是「hookfb → stop」：
            **緊接在 stop 前面**＝那次停下被擋，下一輪是續跑（hook 收到 stop_hook_active）。（2026-11-05 QA 抓到：原本寫成在後面）
 子代理（Agent）的紀錄在 `<紀錄檔去掉 .jsonl>/subagents/agent-*.jsonl`，side=True。sid＝那一列的 sessionId。
 只讀不寫；解析不了的列安靜跳過。
@@ -93,16 +93,17 @@ def _events_from_line(d, side):
         if kind:
             text = content if isinstance(content, str) else " ".join(
                 c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text")
-            yield Event(kind, ts, cwd, "", None, "", uuid, side, text[:4000] if kind == "hookfb" else text[:300], sid)
+            yield Event(kind, ts, cwd, "", None, "", uuid, side, text[:8000] if kind == "hookfb" else text[:300], sid)
     elif t == "assistant" and isinstance(content, list):
+        synthetic = msg.get("model") == "<synthetic>"    # Claude Code 自己產生的（API Error…），不是 Claude 寫的
         for c in content:
             if not isinstance(c, dict):
                 continue
             if c.get("type") == "tool_use":
                 yield Event("tool", ts, cwd, c.get("name") or "", c.get("input") or {}, c.get("id") or "",
                             uuid, side, "", sid)
-            elif c.get("type") == "text" and not side:
-                yield Event("text", ts, cwd, "", None, "", uuid, side, (c.get("text") or "")[:300], sid)
+            elif c.get("type") == "text" and not side and not synthetic:
+                yield Event("text", ts, cwd, "", None, "", uuid, side, (c.get("text") or "")[:4000], sid)
 
 
 def _wanted(line, results):

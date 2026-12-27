@@ -12,8 +12,8 @@ sys.path.insert(0, HERE)
 import context_watch as cw  # noqa: E402
 
 
-def asst(ctx, sidechain=False):
-    return json.dumps({"type": "assistant", "isSidechain": sidechain,
+def asst(ctx, sidechain=False, ts=None):
+    return json.dumps({"type": "assistant", "isSidechain": sidechain, "timestamp": ts,
                        "message": {"usage": {"input_tokens": 10, "cache_creation_input_tokens": 0,
                                              "cache_read_input_tokens": ctx - 10, "output_tokens": 5}}})
 
@@ -48,17 +48,40 @@ def main():
         check("給使用者的話：講 Claude 會寫交接單並開好新的工作階段", bool(r) and "交接單" in r[0] and "開好" in r[0])
         check("31 萬第二次送訊息：不重複提醒", cw.build(t, "s1", state_dir=st) is None)
 
-        write(t, [user, asst(310000), user, asst(395000)])
-        check("39.5 萬（還沒多一段）：不提醒", cw.build(t, "s1", state_dir=st) is None)
+        write(t, [user, asst(310000), user, asst(345000)])
+        check("34.5 萬（還沒多一段）：不提醒", cw.build(t, "s1", state_dir=st) is None)
 
-        write(t, [user, asst(395000), user, asst(410000)])
+        write(t, [user, asst(345000), user, asst(410000)])
         r = cw.build(t, "s1", state_dir=st)
         check("41 萬（多一段）：再提醒", bool(r) and "41 萬" in r[0])
 
         write(t, [user, asst(410000), user, asst(90000)])
         check("摘要後掉到 9 萬：不提醒", cw.build(t, "s1", state_dir=st) is None)
-        write(t, [user, asst(90000), user, asst(305000)])
-        check("摘要後又長到 30.5 萬：重新提醒", bool(cw.build(t, "s1", state_dir=st)))
+        write(t, [user, asst(90000), user, asst(240000)])
+        check("門檻是 25 萬：24 萬不提醒", cw.build(t, "s1", state_dir=st) is None)
+        write(t, [user, asst(90000), user, asst(255000)])
+        check("摘要後又長到 25.5 萬：重新提醒", bool(cw.build(t, "s1", state_dir=st)))
+
+        # 閒置提醒（L-282）：對話超過 20 萬、距上一則回覆超過 1 小時
+        NOW = 1800000000
+        iso = lambda sec: __import__("time").strftime("%Y-%m-%dT%H:%M:%S", __import__("time").gmtime(sec)) + ".000Z"
+        write(t, [user, asst(220000, ts=iso(NOW - 7200))])
+        r = cw.build(t, "idle1", state_dir=st, now=NOW)
+        check("22 萬、閒置 2 小時：提醒，講到重新寫入與交接", bool(r) and "22 萬" in r[0] and "2.0 小時" in r[0] and "交接單" in r[1] and "L-282" in r[1])
+        check("閒置提醒每次都給（不記狀態）", bool(cw.build(t, "idle1", state_dir=st, now=NOW)))
+        check("閒置 2 小時：不加「先重讀交接單」", "閒置超過一天" not in r[1])
+        write(t, [user, asst(220000, ts=iso(NOW - 3 * 86400))])
+        r3 = cw.build(t, "idle4", state_dir=st, now=NOW)
+        check("閒置 3 天：加「先重讀交接單與待辦、衝突先問」", bool(r3) and "閒置超過一天" in r3[1] and "待辦" in r3[1] and "先問" in r3[1])
+        write(t, [user, asst(220000, ts=iso(NOW - 7200))])
+        check("22 萬、閒置 30 分鐘：不提醒", cw.build(t, "idle2", state_dir=st, now=NOW - 7200 + 1800) is None)
+        write(t, [user, asst(150000, ts=iso(NOW - 7200))])
+        check("15 萬、閒置 2 小時：不提醒（對話不大）", cw.build(t, "idle3", state_dir=st, now=NOW) is None)
+        write(t, [user, asst(220000)])
+        check("沒有時間戳：不提醒、不出錯", cw.build(t, "idle4", state_dir=st, now=NOW) is None)
+        write(t, [user, asst(300000, ts=iso(NOW - 7200))])
+        r = cw.build(t, "idle5", state_dir=st, now=NOW)
+        check("30 萬又閒置：長度提醒與閒置提醒合成一則", bool(r) and "累積約 30 萬" in r[0] and "小時" in r[0] and r[1].count("【") == 2)
 
         write(t, [user, asst(100000), asst(900000, sidechain=True)])
         check("子代理的回覆不算（主對話 10 萬）", cw.last_context(t) == 100000)

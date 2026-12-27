@@ -16,9 +16,28 @@ L-161 遠端重啟／重建容器：
 L-234 證明測試會紅的對照組腳本：
   - 執行前：指令執行的 .py／.ps1／.sh 同時有替換檔案內容、跑測試（mvnw、pytest、npm test…）、還原（finally、Copy-Item、cp）
     → 提醒四點（先跑基準、逐檔退回、只看預期測試、XML 讀報告）；同一工作階段每支腳本只提醒一次
+L-072 臨時資料庫容器用 socket 判斷好了：
+  - 執行前：指令（或它執行的本機 .sh）`docker run` 開 mariadb／mysql，等好了用 `mysqladmin ping` 或 `select 1`，
+    卻沒有 `--protocol=TCP`、也沒等第二次 `ready for connections` → 提醒改用 TCP 判斷
+L-122 本機跑 Java 沒指定 JDK：
+  - 執行前：指令直接跑 mvnw／mvn 的 test、verify、package、install、spring-boot:run，沒設 JAVA_HOME，
+    而 pom.xml（指令裡 cd 過去的資料夾、-f 指的檔、或目前資料夾）寫 Java 1.8／8／11 → 提醒先設 JAVA_HOME；同一份 pom 每個工作階段一次
+L-001 同一條規則只改一處：
+  - 執行前：git commit（暫存區；同一段先 git add／commit -a 就看工作區）→ 跑 scripts/same_rule_check.py，
+    列出「這次改掉的那一行／名稱／字串／數字／中文字」還留在哪些沒動到的地方；5 秒沒跑完就提醒 commit 後手動跑
+（L-020 Python／PowerShell 叫到 WSL 的 bash：原本在這裡提醒，第二次沒跳出來，改成 guard_tool_input.py 規則 20 直接擋）
+L-282 子代理沒指定模型：
+  - 執行前：Agent 工具沒帶 `model`（fork 除外）→ 提醒照步驟做的工作指定較便宜的模型；同一工作階段只提醒一次
 L-188 終端機分頁等使用者輸入：
   - 執行後：run_in_terminal 跑的指令（或它執行的 .sh／.ps1）會停下來等輸入（read -s／read -p／Read-Host／getpass、ssh、sudo）
     → 提醒馬上用 show_pane 把那個分頁打到前面、照抄最後一行提示（2026-11-10 背景分頁開了，使用者說「我沒看到輸入密碼的畫面」）
+踩坑表的格式（L-316）：
+  - 執行前：Edit／Write 技能的 lessons-workflow.md／lessons-tech.md，新寫的列不是四欄（規則層）、寫成段落、規則太長
+    → 提醒改成「規則一列＋細節一段」（還開著的工作階段、別的裝置會照舊的五欄寫法加）
+待驗證的技能改動：
+  - 執行前：Edit／Write 回顧紀錄 retro-log.md → 列出這個工作階段碰到的待驗證改動（改版紀錄〔觸發〕對上的，
+    scripts/verify_changes.py），請 Claude 順手填成效；同一列每個工作階段只提一次
+每提醒一次記一筆命中（hooks/hitlog.py → `<本地>/hook-hits.log`），verify_changes.py 用它數「這條規則之後命中幾次」。
 
 登入前置（PreToolUse，內建瀏覽器 navigate／preview_start）：
   - 要開的網址符合本地 `login-hints.json` 的片段 → 提醒登入前要先做的事（例：先幫使用者打開帳密檔）
@@ -49,6 +68,14 @@ HANG_055 = ("L-055：Bash 逾時了。如果剛才是簡單指令（cat／sed／
             "如果是本來就要跑很久的工作（上傳、建置、測試），改用 run_in_background。")
 SH_FILE = re.compile(r"(?:^|[\s;&|(\"'])(?:bash|sh)\s+[\"']?([^\s\"']+\.sh)\b")
 GIT_PUSH = re.compile(r"\bgit\b(?:\s+-C\s+\S+)?(?:\s+-c\s+\S+)*\s+push\b")
+# L-001：commit 前自動跑 scripts/same_rule_check.py，列出「這次改掉的寫法還留在哪些沒動到的地方」
+GIT_COMMIT = re.compile(r"""\bgit\b(?:\s+-C\s+("[^"]+"|'[^']+'|\S+))?(?:\s+-c\s+\S+)*\s+commit(?![-\w])""")
+CD_TO = re.compile(r"""(?:^|[;&|\n(]\s*)(?:cd|Set-Location|sl|pushd|Push-Location)\s+(?:-Path\s+|-LiteralPath\s+)?("[^"]+"|'[^']+'|[^\s;&|]+)""", re.I)
+SAME_RULE_001 = ("L-001 同一條規則檢查（commit 前自動跑 `scripts/same_rule_check.py`）：\n{report}\n"
+                 "逐一看：同一個價格／條件／文案／防護在另一處也要改的，先改再 commit；不用改的，交付報告寫一句為什麼。")
+SAME_RULE_SLOW = ("L-001：這次改動太大，同一條規則檢查 {sec} 秒內沒跑完。commit 後手動跑 "
+                  "`python -X utf8 -I ~/.claude/skills/agile-crew/scripts/same_rule_check.py <repo> --commit HEAD`，逐一看列出的地方。")
+SAME_RULE_BUDGET = 5
 PUSH_QA_028 = ("L-028：要推送了。中、大的需求推之前要有獨立驗收（QA 子代理看 diff、出對抗測試），自己跑的測試與回歸不算；"
                "還沒驗就先開 QA，驗完再推。小的需求忽略這則。")
 MIGRATE_105 = ("L-105：這是在把 repo 整批推到新主機嗎？只推 `refs/heads/*` 會漏掉只存在遠端追蹤裡的分支（本機常只有 master）。"
@@ -80,6 +107,23 @@ UI_FILE = re.compile(r"\.(html?|vue|css|scss|less|jsx|tsx|jsp|svelte)$", re.I)
 UIUX_244 = ("L-244：要改畫面檔，但這個工作階段還沒載入 UI/UX 設計技能。只要跟畫面有關，不分大小都要用 UI/UX："
             "小的需求先載入 UI/UX 技能（例：ui-ux-pro-max）照它的層次、字級、對比做；中、大的需求另開 UI/UX 子代理驗收。"
             "品牌色、字型沿用該品牌既有的（從它的網站樣式取），不要自己配。")
+MODEL_282 = ("L-282：這個子代理沒指定 `model`。照步驟做的工作（跑測試、照清單實測、查資料、讀頁面、掃描）指定較便宜的模型（例：sonnet）；"
+             "要判斷取捨的（規格、設計方案、複查別人的結論）才用跟主對話一樣的。這個工作階段只提醒這一次。")
+WRITER_272 = ("L-272：這個子代理要寫或改文件／簡報／手冊，但簡報裡沒套〈文件寫手〉範本（`references/agent-briefs.md`）。"
+              "只寫「讀習慣檔」不夠：要寫明照 `references/writing.md` 流程（先列標題、讀者子代理、check_doc_style／check_plain_doc）、"
+              "有版面的載入 UI/UX 技能、「標題式＝每行一句完整的話」。已經寫了就忽略。")
+# 要有「寫／改」的動作接著文件名詞才算：派 QA、開發子代理的提示本身也叫「簡報」（QA 簡報、照簡報實測），不能一看到就提醒（2026-12-10）
+DOC_TASK = re.compile(r"(?:寫|改|更新|產出|製作|做|整理|草擬|撰寫|修訂|補)[^，。；：\n]{0,10}?(?:簡報|投影片|操作手冊|使用手冊|布達|報告書|說明文件)"
+                      r"|\b(?:write|draft|update|create|build|revise)\s+(?:the\s+|a\s+|an\s+)?(?:\w+\s+)?(?:slides?|deck|manual)\b", re.I)
+WRITER_OK = re.compile(r"文件寫手|writing\.md")
+# L-072：臨時 MariaDB／MySQL 容器用 socket 判斷「好了」（mysqladmin ping、mysql -e 'select 1'）。映像檔初始化時先開一個
+# 只收 socket 的暫時伺服器，ping 會先成功，接著它重啟，下一個指令就斷線（2026-12-14 再犯：CREATE DATABASE 撞到重啟空窗）
+DOCKER_DB_RUN = re.compile(r"\bdocker\s+run\b[^\n]*\b(?:mariadb|mysql)(?::[\w.\-]+)?(?:\s|$)", re.I)
+SOCKET_READY = re.compile(r"\bmysqladmin\b[^\n]*\bping\b|\b(?:mysql|mariadb)\b[^\n]*-e\s*[\"']?select\s+1\b", re.I)
+DB_READY_072 = ("L-072：這支在開臨時 MariaDB／MySQL 容器，等它好了用的是 socket（`mysqladmin ping` 或不帶 `--protocol=TCP` 的 `select 1`）。"
+                "映像檔初始化時會先開一個只收 socket 的暫時伺服器，ping 先成功、接著它重啟，下一個指令就斷線。"
+                "改成用 TCP 判斷：`mysql --protocol=TCP -h127.0.0.1 -uroot -e 'select 1'`（暫時伺服器不收 TCP），"
+                "或等 `docker logs` 出現第二次 `ready for connections`。")
 CRLF_070 = ("L-070：{files} 是 CRLF 換行，在 Git Bash 用 `sed -i` 會把整個檔的換行改掉（diff 變成整檔都改）。"
             "改用位元組替換：`python -c \"b=open(p,'rb').read(); assert b.count(old)==1; open(p,'wb').write(b.replace(old,new))\"`（old／new 用 bytes），"
             "改完 `git diff --stat` 確認只動到那幾行。")
@@ -136,6 +180,67 @@ def remote_restart_unchecked(cmd, cwd):
     return bool(RESTART_CMD.search(joined)) and "restart_precheck" not in joined
 
 
+def db_ready_by_socket(cmd, cwd):
+    """開臨時 MariaDB／MySQL 容器（指令本身或它執行的本機 .sh），等好了卻用 socket 判斷（L-072）。"""
+    texts = [cmd]
+    for m in LOCAL_SH.finditer(expand_vars(cmd)):
+        path = os.path.expanduser(os.path.expandvars(m.group(1).strip("\"'")))
+        if not os.path.isabs(path):
+            path = os.path.join(cwd or os.getcwd(), path)
+        try:
+            if os.path.isfile(path) and os.path.getsize(path) < 300_000:
+                texts.append(open(path, encoding="utf-8", errors="replace").read())
+        except Exception:
+            pass
+    joined = "\n".join(texts)
+    if not DOCKER_DB_RUN.search(joined) or not SOCKET_READY.search(joined):
+        return False
+    return "--protocol=TCP" not in joined and "ready for connections" not in joined
+
+
+# L-122：pom 指定 Java 8／11，指令卻沒設 JAVA_HOME，用到這台預設的 JDK 17：沙箱裡起內嵌 Tomcat loopback 失敗、
+# 測試用到新版 API 也會過（2026-10-16、12-14 再犯；12-14 先懷疑是改動造成，對照組才排除，多花 4 次）
+MVN_GOAL = re.compile(r"(?:^|[\s;&|(/\\])(?:mvnw(?:\.cmd)?|mvn(?:\.cmd)?)\s[^\n;&|]*?(?<=\s)(?:clean\s+)?(?:test|verify|package|install|spring-boot:run)\b", re.I)
+JAVA_HOME_SET = re.compile(r"\bJAVA_HOME\s*=|\$env:JAVA_HOME\s*=|\btoolchains?\b", re.I)
+POM_JAVA = re.compile(r"<(?:java\.version|maven\.compiler\.(?:source|target|release))>\s*(1\.8|8|11)\s*<", re.I)
+CD_DIR = re.compile(r"(?:^|[;&|(]\s*)(?:cd|Set-Location|pushd)\s+(?:-Path\s+)?(\"[^\"]+\"|'[^']+'|[^\s;&|]+)", re.I)
+POM_FLAG = re.compile(r"\s-f\s+(\"[^\"]+\"|'[^']+'|\S+)")
+JDK_122 = ("L-122：{pom} 指定 Java {v}，這個指令卻沒設 JAVA_HOME，會用這台預設的 JDK（可能是 17）。"
+           "JDK 17 在沙箱起內嵌 Tomcat 會 `Unable to establish loopback connection`，測試用到新版 API 也照樣會過，結果跟專案實際環境不同。"
+           "指令前先指到 Java {v}：PowerShell `$env:JAVA_HOME='<JDK 資料夾>'; .\\mvnw.cmd …`，Bash `JAVA_HOME='<JDK 資料夾>' ./mvnw …`。"
+           "專案本來就要 17 時，起站加 `-Djdk.net.unixdomain.tmpdir=<不存在的資料夾>`。")
+
+
+def jdk_unpinned(cmd, cwd):
+    """跑 mvnw／mvn 卻沒設 JAVA_HOME，且 pom 寫 Java 8／11 → 回傳 (pom 路徑, 版本)；否則 None（L-122）。"""
+    if not MVN_GOAL.search(cmd) or JAVA_HOME_SET.search(cmd):
+        return None
+    base = cwd or os.getcwd()
+    cands = []
+    m = POM_FLAG.search(cmd)
+    if m and m.group(1).strip("\"'").lower().endswith(".xml"):
+        cands.append(m.group(1).strip("\"'"))
+    for d in reversed(CD_DIR.findall(cmd)):
+        cands.append(os.path.join(d.strip("\"'"), "pom.xml"))
+    cands.append("pom.xml")
+    for p in cands:
+        p = os.path.expanduser(p)
+        m = re.match(r"^/([a-zA-Z])/(.*)$", p)   # Git Bash 的 /c/work/... → C:/work/...，不然會退回目前資料夾的 pom、對錯專案
+        if m and os.name == "nt":
+            p = f"{m.group(1).upper()}:/{m.group(2)}"
+        if not os.path.isabs(p):
+            p = os.path.join(base, p)
+        if os.path.isdir(p):
+            p = os.path.join(p, "pom.xml")
+        try:
+            if os.path.isfile(p) and os.path.getsize(p) < 300_000:
+                v = POM_JAVA.search(open(p, encoding="utf-8", errors="replace").read())
+                return (os.path.normpath(p), v.group(1)) if v else None
+        except Exception:
+            continue
+    return None
+
+
 def pushes_heads_only(cmd, cwd):
     """git push 推 refs/heads/*，卻沒有推 refs/remotes/（看指令本身和它執行的 .sh）。"""
     texts = [cmd]
@@ -169,9 +274,54 @@ RESTORE = re.compile(r"\bfinally\b|shutil\.copy|Copy-Item|\bcp\s|\btrap\b", re.I
 REPLACE = re.compile(r"\.replace\(|-replace\b|\bsed\s|write_text\(|Set-Content", re.I)
 MUTATION_234 = ("L-234：{name} 看起來是「改壞檔案 → 跑測試 → 還原」的對照組腳本。跑之前確認四點："
                 "①第一筆先跑不改任何檔的基準，必須通過、輸出裡真的有跑到測試（例：有 `Tests run:`），基準沒過後面的「紅」都不算；"
+                "每次跑之前先刪掉舊的測試報告，測試指令沒跑起來（例：`mvnw.cmd` 少 `.\\`）時才不會讀到上一次的結果、全部看成沒紅；"
                 "②每個改過的檔各自退回一次（工具函式、呼叫端、樣板都算）；"
                 "③只看預期的那個測試有沒有紅，程式跑不起來（語法錯、匯入失敗）或別的測試紅都不算；"
-                "④用 XML 解析器讀測試報告（surefire `TEST-*.xml`），不用單行 grep。還原後把修改時間設成現在（L-107）。已經照做就忽略。")
+                "④用 XML 解析器讀測試報告（surefire `TEST-*.xml`），不用單行 grep。還原後把修改時間設成現在（L-107）；"
+                "⑤腳本若每組都重新複製工作目錄，跑完之前不要再改受測程式（會混到兩版、要整批重跑）：先 commit 或複製一份固定版本再跑；"
+                "⑥不要在腳本外面包 `timeout`（被砍時 finally 不會跑，改壞的那行會留在主程式），腳本自己攔 SIGTERM 還原，跑完用 `git diff` 確認；"
+                "⑦要換掉的字串先數出現次數，跟預期（通常 1 次）不同就報「改不到」、不算紅也不算沒紅（程式重寫後字串不見，默默不改會看錯）；"
+                "需求改過（例：錯誤訊息統一）先逐項想「改回去行為還會不會不同」，不會的是等價改動，拿掉、改驗別的看得到的結果；"
+                "⑧受測的是 Python 時跑測試加 `-B`（不寫 pyc）、複本不帶 `__pycache__`：同一個檔連續改壞兩處，大小一樣又在同一秒寫入時"
+                "會沿用上一處的編譯結果，這一處其實沒被測到（L-303）。已經照做就忽略。")
+
+
+# L-019：`指令 | tail; echo $?` 讀到的是 tail 的結束碼，前面失敗也看起來成功（Bash 指令，或寫進 .sh）
+PIPE_EXIT = re.compile(r"(?<!\|)\|\s*(?:tail|head|grep(?!\s+-\w*q)|sed|awk|tee|cut|sort)\b[^\n;|&]*(?:;|\n)\s*(?:echo\b[^\n;|]*\$\?|\w+=\$\?|(?:if\s+)?\[+\s*\"?\$\?)")
+PIPE_OK = re.compile(r"pipefail|PIPESTATUS")
+PIPE_019 = ("L-019：`指令 | tail; echo $?` 印出來的是最後一段（tail／grep）的結束碼，前面的指令失敗也會是 0。"
+            "要判斷成功與否：先把輸出導到檔案、馬上取 `$?`，再看檔案；或用 `set -o pipefail`、`${PIPESTATUS[0]}`。")
+# L-052：.ps1 裡把變數接給外部程式，PowerShell 5.1 會照主控台編碼加 BOM 或把中文變問號
+PS_PIPE = re.compile(r"(?m)^(?!\s*#)[^\n]*\$\w+\s*\|\s*&?\s*[\"']?(?:ssh|scp|docker|mysql|mariadb|psql|python|git|plink)\b", re.I)
+PS_ENC_OK = re.compile(r"\$OutputEncoding|InputEncoding", re.I)
+PS_PIPE_052 = ("L-052：這支 .ps1 把變數用管線接給外部程式，卻沒設輸入編碼：PowerShell 5.1 可能在最前面多送 BOM、中文變問號，"
+               "金鑰、密碼、SQL 收到的第一個字就是錯的。開頭加 "
+               "`[Console]::InputEncoding = $OutputEncoding = New-Object System.Text.UTF8Encoding($false)`，收的那一端先檢查長度或格式再動手。")
+
+
+def piped_exit_code(text):
+    """接了管線才讀 $?，而且沒有 pipefail／PIPESTATUS。"""
+    return bool(PIPE_EXIT.search(text)) and not PIPE_OK.search(text)
+
+
+# 用腳本把回顧列寫進 retro-log：收尾檢查與耗時紀錄只認 Edit／Write 工具，認不到就沒有耗時、也不會列出待驗證的改動
+RETRO_ROW_TEXT = re.compile(r"\|\s*20\d\d-\d\d-\d\d\s*\|")
+RETRO_SCRIPT = ("回顧紀錄（retro-log.md）的新列不要用腳本寫：收尾檢查與耗時紀錄只認編輯工具，用腳本寫的那一列沒有耗時、還會再被擋一次。"
+                "做法：Grep `^\\|---` 拿到〈回顧紀錄〉分隔線的行號，Read 那一行（limit 1），再用 Edit 把新列插在它下面；其他檔照樣可以用腳本。")
+
+
+def written_script_hint(tin):
+    """寫 .sh／.ps1／.py 時看內容。回傳提醒或空字串。"""
+    path = (tin.get("file_path") or "").lower()
+    text = tin.get("content") or tin.get("new_string") or ""
+    if path.endswith((".py", ".ps1", ".sh")) and "retro-log.md" in text and RETRO_ROW_TEXT.search(text) \
+            and not re.search(r"[\\/](?:hooks|scripts)[\\/][^\\/]+$", path):
+        return RETRO_SCRIPT
+    if path.endswith(".sh") and piped_exit_code(text):
+        return PIPE_019
+    if path.endswith(".ps1") and tin.get("content") and PS_PIPE.search(text) and not PS_ENC_OK.search(text):
+        return PS_PIPE_052
+    return ""
 
 
 SCRATCH_174 = ("L-174：要刪的暫存資料夾裡有腳本（{names}）。之後還會重跑的（打包、比對、本機啟動、驗證）先搬到專案的文件資料夾"
@@ -201,9 +351,22 @@ def scratch_scripts_removed(cmd):
     return sorted(set(names))[:5]
 
 
+# 指令裡自己設的變數（SP="C:/x"; python $SP/red.py）：同 guard_tool_input.py 的 SH_VAR
+SH_VAR = re.compile(r"""(?:^|[\s;&|(])(?:export\s+)?\$?([A-Za-z_]\w*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;&|"']+))""")
+
+
+def expand_vars(cmd):
+    out = cmd
+    for name, a, b, c in SH_VAR.findall(cmd):
+        val = a or b or c
+        out = re.sub(r"\$(?:\{" + name + r"\}|env:" + name + r"\b|" + name + r"\b)", lambda _m, v=val: v.replace("\\", "/"), out)
+    return out
+
+
 def mutation_script(cmd, cwd):
-    """指令執行的腳本同時有「替換檔案內容」「跑測試」「還原」→ 回傳腳本檔名。"""
-    for tok in MUT_SCRIPT.findall(cmd):
+    """指令執行的腳本同時有「替換檔案內容」「跑測試」「還原」→ 回傳腳本檔名。
+    腳本路徑寫成指令裡自己設的變數（`$SP/red_check.py`）也要展開，不然看不到（L-020 同一個盲點，2026-12-10）。"""
+    for tok in MUT_SCRIPT.findall(expand_vars(cmd)):
         path = os.path.expanduser(os.path.expandvars(tok.strip("\"'")))
         if not os.path.isabs(path):
             path = os.path.join(cwd or os.getcwd(), path)
@@ -218,6 +381,44 @@ def mutation_script(cmd, cwd):
         if TEST_RUNNER.search(src) and RESTORE.search(src) and REPLACE.search(src):
             return os.path.basename(path)
     return None
+
+
+def _native(p, base):
+    p = os.path.expanduser(p.strip().strip("\"'"))
+    m = re.match(r"^/([a-zA-Z])(/.*)?$", p)
+    if os.name == "nt" and m:
+        p = m.group(1).upper() + ":" + (m.group(2) or "/")
+    return p if os.path.isabs(p) else os.path.join(base, p)
+
+
+def same_rule_hint(cmd, cwd):
+    """git commit 指令 → 跑 same_rule_check（暫存區；同一段先 git add／commit -a 就看工作區），有找到回傳提醒字串。"""
+    m = GIT_COMMIT.search(cmd)
+    if not m or not cwd:
+        return None
+    repo = cwd
+    for cm in CD_TO.finditer(cmd[:m.start()]):
+        repo = _native(cm.group(1), repo)
+    if m.group(1):
+        repo = _native(m.group(1), repo)
+    if not os.path.isdir(repo):
+        return None
+    worktree = bool(re.search(r"\bgit\b[^;&|\n]*\s(add|rm)\b", cmd[:m.start()])
+                    or re.search(r"^[^;&|\n]*\s(-[b-zA-Z]*a[a-zA-Z]*|--all)\b", cmd[m.end():]))
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("agile_crew_same_rule", os.path.join(SKILL_DIR, "scripts", "same_rule_check.py"))
+        sr = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sr)
+        budget = float(os.environ.get("AGILE_CREW_SAME_RULE_SECONDS") or SAME_RULE_BUDGET)
+        same, left, common = sr.check(repo, "worktree" if worktree else "staged", deadline=time.monotonic() + budget)
+    except TimeoutError:
+        return SAME_RULE_SLOW.format(sec=budget)
+    except Exception:
+        return None
+    if not same and not left:
+        return None
+    return SAME_RULE_001.format(report=sr.report(same, left, common, limit=8))
 
 
 def terminal_waits_input(cmd, cwd):
@@ -238,9 +439,90 @@ def terminal_waits_input(cmd, cwd):
     return False
 
 
-def emit(event, text):
+_PAYLOAD = {}        # main() 收到的 JSON（命中紀錄要用 transcript_path、session_id）
+RETRO_LOG = re.compile(r"retro-log\.md$", re.I)
+VERIFY_MAX = 5
+VERIFY_HINT = ("這個工作階段碰到 {n} 列待驗證的技能改動（改版紀錄〔觸發〕對上了）。寫完回顧，順手到本地資料夾的 skill-changelog.md "
+               "把這幾列的成效填掉：問題沒再發生或被擋下填「✅ 有效（日期：…）」，還是發生填「❌ 沒效（日期：…）」並換做法；"
+               "這個工作階段判斷不出來的那一列先不填：")
+RETRO_ROW = re.compile(r"(?m)^\|[ \t]*([^|\n]*?)[ \t]*\|[^\n]*\|[^\n]*\|")      # 表格的一列，第一格是日期
+RETRO_DATE_HINT = ("回顧紀錄這一列第一格的日期寫成「{got}」。要寫完整的年-月-日（例：{today}）：少了年份或不存在的日期，"
+                   "開工提醒的行動項、每週指標、每輪耗時都數不到這一列。現在就把第一格改成完整日期。")
+
+
+def retro_date_hint(tin):
+    """要寫進回顧紀錄的新列，第一格是「月-日」或不存在的日期就提醒。原本就在檔案裡的列、區間（趨勢表）不管。"""
+    import datetime     # 只有寫回顧紀錄才走到這裡，不放檔頭（每次工具呼叫都會載入這支 hook）
+    for ed in (tin.get("edits") or [tin]):
+        old, new = ed.get("old_string") or "", ed.get("new_string") or ed.get("content") or ""
+        for m in RETRO_ROW.finditer(new):
+            cell = m.group(1)
+            if m.group(0) in old:
+                continue
+            bad = bool(re.fullmatch(r"\d{1,2}[-/]\d{1,2}", cell))
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", cell):
+                try:
+                    datetime.date.fromisoformat(cell)
+                except ValueError:
+                    bad = True
+            if bad:
+                return RETRO_DATE_HINT.format(got=cell, today=datetime.date.today().isoformat())
+    return ""
+
+
+LESSON_FILE = re.compile(r"(?:agile-crew|dev-team)/references/lessons-(?:workflow|tech)\.md$", re.I)
+LESSON_FORMAT_316 = ("L-316：踩坑表分兩層，這次要寫進 {name} 的格式不對：{why}。\n"
+                     "規則層一列四欄 `| 編號 | 規則 | 機制 | 再犯 |`（規則＝什麼情況、要做什麼，一句話；機制沒有就寫「—」）；"
+                     "發生經過、反應、完整做法寫進同資料夾 lesson-details.md 檔尾的 `### L-xxx` 段。寫完跑 `lesson_id.py check`。")
+
+
+def lesson_format_hint(tin):
+    """要寫進規則層的新列格式不對就提醒。原本就在檔案裡的列不管。"""
+    path = (tin.get("file_path") or "").replace("\\", "/")
+    if not LESSON_FILE.search(path):
+        return ""
+    sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
+    import lessonlib
+    for e in (tin.get("edits") or [tin]):
+        old = set((e.get("old_string") or "").splitlines())
+        for line in (e.get("new_string") or e.get("content") or "").splitlines():
+            why = "" if line in old else lessonlib.row_problem(line)
+            if why:
+                return LESSON_FORMAT_316.format(name=path.rsplit("/", 1)[-1], why=why)
+    return ""
+
+
+def emit(event, text, log=True, log_text=None):
     out = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
     sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode("utf-8"))
+    if log:      # 每提醒一次記一筆命中（hooks/hitlog.py；只記規則編號與訊息常數名稱，不記訊息內容）
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import hitlog
+            hitlog.record("hint", log_text or text, _PAYLOAD, globals())
+        except Exception:
+            pass
+
+
+def verify_hint(data, session, state):
+    """寫回顧紀錄的那一刻：列出這個工作階段碰到的待驗證技能改動（scripts/verify_changes.py），請 Claude 順手填成效。
+    同一列在同一個工作階段只提一次。這則提醒本身不記命中（裡面引用的踩坑編號不是它的規則）。"""
+    tp = data.get("transcript_path")
+    if not tp or not os.path.exists(tp):
+        return ""
+    sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
+    import verify_changes as V
+    done = state.get("verify_hinted", [])
+    rows = [r for r in V.session_candidates(tp, session) if r["key"] not in done]
+    if not rows:
+        return ""
+    state["verify_hinted"] = done + [r["key"] for r in rows]
+    save_state(session, state)
+    lines = [VERIFY_HINT.format(n=len(rows))]
+    lines += [f"- {r['date'][5:]} {r['what']}｜{r['evidence']}" for r in rows[:VERIFY_MAX]]
+    if len(rows) > VERIFY_MAX:
+        lines.append(f"- …另有 {len(rows) - VERIFY_MAX} 列：跑 scripts/verify_changes.py --transcript <這個工作階段的紀錄檔>")
+    return "\n".join(lines)
 
 
 def state_path(session):
@@ -354,6 +636,10 @@ def main():
     data = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
     event = data.get("hook_event_name", "")
     tool = data.get("tool_name", "")
+    try:
+        _PAYLOAD.update(data)   # 命中紀錄要用；出錯不能讓下面的提醒整個不跑
+    except Exception:
+        pass
     if event == "PreToolUse" and "Browser" in tool:  # 內建瀏覽器開網址（navigate／preview_start）
         hint = login_hint((data.get("tool_input") or {}).get("url"))
         if hint:
@@ -364,6 +650,24 @@ def main():
         if event == "PostToolUse" and terminal_waits_input(tin.get("command") or "", tin.get("cwd") or data.get("cwd")):
             m = TAB_ID.search(json.dumps(data.get("tool_response"), ensure_ascii=False))
             emit(event, TERMINAL_188.format(tab=(m.group(1) or m.group(2)) if m else "剛開的分頁"))
+        return
+    # L-272：派子代理寫文件／簡報，簡報裡沒套文件寫手範本 → 提醒（每次派工都看，不記狀態）
+    if event == "PreToolUse" and tool in ("Agent", "Task"):
+        tin = data.get("tool_input") or {}
+        prompt = tin.get("prompt") or ""
+        hints = []
+        if DOC_TASK.search(prompt) and not WRITER_OK.search(prompt):
+            hints.append(WRITER_272)
+        # L-282：沒指定模型的子代理會用跟主對話一樣的（最貴的）；每個工作階段提醒一次。fork 一定跟主對話同模型，不提醒
+        if not tin.get("model") and tin.get("subagent_type") != "fork":
+            session = data.get("session_id", "")
+            state = load_state(session)
+            if not state.get("model_hinted"):
+                state["model_hinted"] = True
+                save_state(session, state)
+                hints.append(MODEL_282)
+        if hints:
+            emit(event, "\n".join(hints))
         return
     # L-244：碰到畫面檔一定要用 UI/UX；載入過 UI/UX 技能就不提醒，否則每個工作階段提醒一次
     if event == "PreToolUse" and tool in ("Skill", "Write", "Edit"):
@@ -378,6 +682,17 @@ def main():
             state["uiux_hinted"] = True
             save_state(session, state)
             emit(event, UIUX_244)
+        elif written_script_hint(tin):
+            emit(event, written_script_hint(tin))
+        elif lesson_format_hint(tin):
+            emit(event, lesson_format_hint(tin))
+        elif RETRO_LOG.search(tin.get("file_path") or ""):
+            # 改得比驗得快：寫回顧的當下把「這個工作階段碰到的待驗證改動」列出來，不靠開工時記得
+            # 日期少了年份的列，行動項與指標都數不到：寫的當下就提醒（命中只記日期那一則，待驗證清單裡的編號不是它的規則）
+            day = retro_date_hint(tin)
+            hint = verify_hint(data, session, state)
+            if day or hint:
+                emit(event, "\n\n".join(t for t in (day, hint) if t), log=bool(day), log_text=day)
         return
     if tool not in ("Bash", "PowerShell"):
         return
@@ -393,6 +708,12 @@ def main():
             hang = load_state(session).get("bash_timeout_at", 0)
             if hang and time.time() - hang < HANG_WINDOW:
                 hints.append("提醒：這個工作階段的 Bash 不久前逾時過。" + HANG_055)
+        if tool == "Bash" and piped_exit_code(cmd):
+            st = load_state(session)
+            if not st.get("pipe_exit_hinted"):
+                st["pipe_exit_hinted"] = True
+                save_state(session, st)
+                hints.append(PIPE_019)
         if tool == "Bash":
             crlf = crlf_sed_targets(cmd, data.get("cwd"))
             if crlf:
@@ -407,6 +728,18 @@ def main():
                 hints.append(PUSH_QA_028)
         if remote_restart_unchecked(cmd, data.get("cwd")):
             hints.append(RESTART_156)
+        if db_ready_by_socket(cmd, data.get("cwd")):
+            hints.append(DB_READY_072)
+        jdk = jdk_unpinned(cmd, data.get("cwd"))
+        if jdk:
+            state = load_state(session)
+            if jdk[0] not in state.get("jdk_hinted", []):
+                state["jdk_hinted"] = state.get("jdk_hinted", []) + [jdk[0]]
+                save_state(session, state)
+                hints.append(JDK_122.format(pom=os.path.basename(os.path.dirname(jdk[0])) + "/pom.xml", v=jdk[1]))
+        same_rule = same_rule_hint(cmd, data.get("cwd"))
+        if same_rule:
+            hints.append(same_rule)
         kept = scratch_scripts_removed(cmd)
         if kept:
             hints.append(SCRATCH_174.format(names="、".join(kept)))

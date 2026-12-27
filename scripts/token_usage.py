@@ -23,8 +23,8 @@ import sys
 
 ROOT = os.path.join(os.path.expanduser("~"), ".claude", "projects")
 EDIT = {"Edit", "Write", "NotebookEdit"}
-DOCS = ["lessons-workflow", "lessons-tech", "lessons-local", "retro-log", "skill-changelog",
-        "edge-case-checklist", "agent-briefs", "SKILL.md"]
+DOCS = ["lessons-workflow", "lessons-tech", "lesson-details", "lessons-local", "retro-log", "skill-changelog",
+        "edge-case-checklist", "agent-briefs", "SKILL.md", "steps.md"]
 
 
 def weight(u):

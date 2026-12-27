@@ -44,6 +44,11 @@ def main():
         check("limit 8 讀表頭：不擋", rg.problem({"file_path": big, "limit": 8}) == "")
         check("offset 50 limit 15（約 1.5 萬字）：不擋", rg.problem({"file_path": big, "offset": 50, "limit": 15}) == "")
         check("offset 5 limit 60（約 6 萬字）：擋", "已擋下" in rg.problem({"file_path": big, "offset": 5, "limit": 60}))
+        details = os.path.join(d, "lesson-details.md")
+        with open(details, "w", encoding="utf-8") as f:
+            f.write("# 細節\n\n" + ("### L-001\n\n- " + "字" * 800 + "\n\n") * 100)
+        check("整份讀踩坑細節檔：擋，並教用 lesson_id.py show", "lesson_id.py show" in rg.problem({"file_path": details}))
+        check("讀細節檔的一段：不擋", rg.problem({"file_path": details, "offset": 3, "limit": 6}) == "")
         check("offset 接近檔尾、沒帶 limit（剩 10 列）：不擋", rg.problem({"file_path": big, "offset": 95}) == "")
         check("limit 是 0（什麼都不讀）：不擋", rg.problem({"file_path": big, "limit": 0}) == "")
         check("同名但本身很短：不擋", rg.problem({"file_path": small}) == "")

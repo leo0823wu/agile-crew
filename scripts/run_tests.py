@@ -13,6 +13,12 @@ sys.stdout.reconfigure(encoding="utf-8")
 SKILL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def has_exit(path):
+    """測試檔有沒有設結束碼。現在全綠也要查：等到有失敗才發現結束碼是 0 就太晚了（L-046 又一次）。"""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return "sys.exit(" in f.read()
+
+
 def main():
     tests = sorted(glob.glob(os.path.join(SKILL, "hooks", "test_*.py")) + glob.glob(os.path.join(SKILL, "scripts", "test_*.py")))
     bad = 0
@@ -33,6 +39,9 @@ def main():
             bad += 1
         elif printed > 0:
             status = f"失敗 {printed} 項"
+            bad += 1
+        elif not has_exit(t):
+            status = "沒有 sys.exit（之後有失敗時結束碼也會是 0，直接跑這一支的流程看不到；檔尾補 sys.exit(1 if fail else 0)）"
             bad += 1
         else:
             status = "0 失敗"

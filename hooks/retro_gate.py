@@ -20,7 +20,8 @@ RETRO = re.compile(r"retro-log\.md", re.IGNORECASE)
 REASON = (
     "這個工作階段在最後一次 git push 之後還沒做團隊回顧（agile-crew 第 8 步）。結束前請照 "
     "~/.claude/skills/agile-crew/references/retro.md 做：先對上一輪 ⏳ 行動項與待驗證的技能改版、查有沒有違反既有 lessons（再犯欄 +1）、"
-    "量指標、回答四題，把每個發現直接改成技能（通用的寫進技能、個人／公司的寫進本地，見 shareable.md），"
+    "量指標、回答四題。第一次發生的發現只記踩坑表一列；寫過又犯、第一次就出正式環境／資料／資安的事、或使用者要求的，"
+    "才改成技能並記改版紀錄（通用的寫進技能、個人／公司的寫進本地，見 shareable.md），"
     "最後用 Edit 在本地資料夾的 retro-log.md〈回顧紀錄〉加一列。"
     "如果這次真的沒有要改的，也加一列寫明「這次沒有要改的，因為…」。"
 )

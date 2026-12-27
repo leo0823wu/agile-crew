@@ -72,15 +72,18 @@ def fb(m, text):   # 真實順序：Stop hook feedback 在 stop_hook_summary 前
     return ev(m, type="user", message={"role": "user", "content": "Stop hook feedback:\n" + text})
 
 
-def run(events, active=False):
+def run(events, active=False, bg=False):
     p = os.path.join(TMP, "s.jsonl")
     with open(p, "w", encoding="utf-8") as f:
         for e in events:
             f.write(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n")
     os.utime(REC, (OLD, OLD))
+    env = dict(os.environ, AGILE_CREW_LOCAL=LOCAL, RECORD_GATE_DEBUG="1")
+    env.pop("AGILE_CREW_NO_BG", None)
+    if not bg:
+        env["AGILE_CREW_NO_BG"] = "1"      # 背景記耗時只在專門的案例才真的跑
     r = subprocess.run([sys.executable, "-I", HOOK], capture_output=True,
-                       input=json.dumps({"transcript_path": p, "stop_hook_active": active}).encode(),
-                       env=dict(os.environ, AGILE_CREW_LOCAL=LOCAL, RECORD_GATE_DEBUG="1"))
+                       input=json.dumps({"transcript_path": p, "stop_hook_active": active}).encode(), env=env)
     if r.stderr.strip():
         print("   stderr:", r.stderr.decode("utf-8", "replace")[-500:])
     out = r.stdout.decode("utf-8", "replace").strip()
@@ -121,6 +124,69 @@ bad = subprocess.run([sys.executable, "-I", HOOK], input=b"oops", capture_output
 ok = bad.returncode == 0 and not bad.stdout.strip()
 fail += not ok
 print("PASS" if ok else "FAIL", "壞掉的輸入放行")
+
+# 收尾順手在背景記這一輪的耗時（round_time.py --log-session）：真的跑一次，等它把結果寫進 round-times.tsv
+import time  # noqa: E402
+SIDE = os.path.join(LOCAL, "round-times.tsv")
+write(os.path.join(LOCAL, "retro-log.md"), "# 回顧\n\n## 回顧紀錄（最新在最上面）\n\n| 日期 | 專案／這輪 | 指標摘要 |\n|---|---|---|\n"
+      "| 2026-11-01 | 甲官網 修正 | 糾正 0 |\n")
+done = [ask(0), edit(1, A), edit(2, REC), push(3), retro(4, "甲官網 修正")]
+tid = done[-1]["message"]["content"][0]["id"]
+got = run(done, bg=True)
+line = ""
+for _ in range(60):
+    if os.path.exists(SIDE):
+        with open(SIDE, encoding="utf-8") as f:
+            line = next((l for l in f if l.rstrip("\n").endswith("\t" + tid)), "")
+        if line:
+            break
+    time.sleep(0.5)
+ok = got is None and line.startswith("2026-11-01\t甲官網 修正\t開發 ")
+fail += not ok
+print("PASS" if ok else "FAIL", "寫了回顧列 → 背景記下這一輪的耗時、不影響放行 →", line.strip() or "(沒寫出來)")
+before = os.path.getsize(SIDE) if os.path.exists(SIDE) else -1
+run(done, bg=True)
+time.sleep(3)
+ok = os.path.exists(SIDE) and os.path.getsize(SIDE) == before
+fail += not ok
+print("PASS" if ok else "FAIL", "已經記過的回顧列：再停一次不重跑、不重複記")
+os.remove(SIDE)
+run([ask(0), edit(1, A), edit(2, REC)], bg=True)
+time.sleep(3)
+ok = not os.path.exists(SIDE)
+fail += not ok
+print("PASS" if ok else "FAIL", "沒寫回顧列的工作階段：不啟動背景程序（對照組）")
+
+# 要不要啟動背景程序的判斷本身（上面三項看的是結果：多啟動一次結果也一樣，所以判斷另外驗）
+os.environ["AGILE_CREW_LOCAL"] = LOCAL
+os.environ.pop("AGILE_CREW_NO_BG", None)
+sys.path.insert(0, os.path.dirname(HOOK))
+import stop_gate as SG  # noqa: E402
+import transcript as TR  # noqa: E402
+
+
+def events_of(evs):
+    p = os.path.join(TMP, "u.jsonl")
+    with open(p, "w", encoding="utf-8") as f:
+        for e in evs:
+            f.write(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n")
+    return TR.session_events(p, results=False), p
+
+
+evs, p = events_of(done)
+ok = SG.round_time_pending(evs, "") == [tid] and SG.round_time_pending(evs, f"2026-11-01\t甲官網 修正\t開發 0.1h\t{tid}\n") == [] \
+    and SG.round_time_pending(evs, f"-\t\tskip\t{tid}\n") == []
+fail += not ok
+print("PASS" if ok else "FAIL", "判斷：回顧列還沒記過才算待記；記過（含只是改字的標記）就不算", SG.round_time_pending(evs, ""))
+evs, p = events_of([ask(0), edit(1, A), edit(2, REC)])
+ok = SG.round_time_pending(evs, "") == [] and SG.log_round_time(evs, p) is False
+fail += not ok
+print("PASS" if ok else "FAIL", "判斷：沒寫回顧列 → 沒有待記的、不啟動背景程序")
+os.environ["AGILE_CREW_NO_BG"] = "1"
+evs, p = events_of(done)
+ok = SG.log_round_time(evs, p) is False
+fail += not ok
+print("PASS" if ok else "FAIL", "判斷：設了 AGILE_CREW_NO_BG 就不啟動（測試、回放用）")
 shutil.rmtree(TMP, ignore_errors=True)
 print("failures:", fail)
 sys.exit(1 if fail else 0)

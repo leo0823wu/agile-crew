@@ -6,6 +6,11 @@
       回顧加完一列後跑一次。--recompute：改了算法後，自動算出的格子（格式對得上的、「—」）重算，手寫的照樣不動。
   python -I round_time.py --row "<日期>" "<專案／這輪 開頭幾個字>"
       只算一列、印出來，不寫檔（檢查用）
+  python -I round_time.py --log-session <工作階段紀錄檔>
+      收尾 hook（hooks/stop_gate.py）在背景跑：把這個工作階段新寫的回顧列的耗時記進 `<本地>/round-times.tsv`。
+      不改回顧紀錄本身；耗時欄空白或手寫的列，team_metrics.py 會從這份讀，--fill 找不到工作階段紀錄時也用它。
+  python -I round_time.py --log-all [--days 45]
+      補記舊的：回顧紀錄裡沒有自動格式耗時的列，工作階段紀錄還在的都算出來記進 round-times.tsv
 
 怎麼算（一列回顧＝一輪）：
 - 找寫入那一列的編輯：所有工作階段紀錄裡，Edit／MultiEdit 回顧紀錄（含 2026-10-30 以前在技能 references/retro.md 的舊位置）、
@@ -34,6 +39,7 @@ import sys
 
 SKILL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(SKILL, "hooks"))
+import hitlog as H  # noqa: E402
 import record_gate as R  # noqa: E402
 import transcript as T  # noqa: E402
 
@@ -44,6 +50,10 @@ PROJECTS = os.environ.get("AGILE_CREW_TRANSCRIPTS") or os.path.join(HOME, ".clau
 LONG_TOOL = datetime.timedelta(minutes=3)
 RESET_GAP = datetime.timedelta(hours=8)
 COL = "耗時"
+# 收尾 hook 自動記的耗時（--log-session）。Tab 分隔、一行一筆：日期、專案那一格、耗時、寫入那一列的 tool id
+SIDE = os.path.join(LOCAL, "round-times.tsv")
+SKIP = "skip"       # 看過、不用再算的編輯（只是改字、或那一列不在回顧紀錄裡）
+PEER_MSG = "<cross-session-message"     # 別的工作階段傳來的訊息（紀錄裡是 notify，不是真人訊息）
 MCP_WRITE = re.compile(r"(create|update|delete|write|send|move|upload|append|insert|post|batch)", re.I)
 # 執行很久的指令裡，這些是在等外部（網路、遠端機器、別人的服務）；建置、測試、打包算團隊在做事
 # （sleep／Start-Sleep 不算：多半是在本機輪詢等 QA、截圖、建置，QA 2026-11-05 抓到會把本機等待算成外部）
@@ -140,6 +150,8 @@ def measure(path, tid):
         return None
     prev = max((k for k in range(end) if _is_retro_insert(ev[k]) and not ev[k].side), default=-1)
     humans = [k for k in range(prev + 1, end) if ev[k].kind == "human"]
+    if not humans:   # 別的工作階段傳訊息開的一輪（上層交辦、總控台）：沒有真人訊息，從那則訊息起算
+        humans = [k for k in range(prev + 1, end) if ev[k].kind == "notify" and PEER_MSG in (ev[k].text or "")[:200]]
     if not humans:   # 跟上一列回顧在同一輪寫的：從上一列那一輪的開頭算
         p2 = max((k for k in range(prev) if _is_retro_insert(ev[k]) and not ev[k].side), default=-1)
         humans = [k for k in range(p2 + 1, end) if ev[k].kind == "human"]
@@ -238,6 +250,126 @@ def parse_cell(text):
     return {"kind": m.group(1), "total": total, "user": user, "ext": ext, "work": max(total - user - ext, 0.0)}
 
 
+# ---------------------------------------------------------------- 收尾 hook 自動記（不改回顧紀錄）
+
+def side_rows(include_skip=False):
+    """SIDE 裡記的耗時 → [dict(date, cell, text, tid)]。include_skip：連「看過、不用再算」的標記也要。"""
+    out = []
+    try:
+        # errors="replace"：檔案裡混進壞掉的位元組（同步衝突、寫到一半斷電）也照讀，不能讓每週指標與之後每一輪的自動記都當掉
+        with open(SIDE, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                c = line.rstrip("\r\n").split("\t")
+                if len(c) >= 4 and (include_skip or c[2] != SKIP):
+                    out.append({"date": c[0], "cell": c[1], "text": c[2], "tid": c[3]})
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+_side = None
+
+
+def side_text(date, cell):
+    """回顧列 → 收尾時自動記下的耗時（沒有回空字串）。耗時欄空白或手寫（「約 40 分」）時 team_metrics.py 用這個。"""
+    global _side
+    if _side is None:
+        _side = side_rows()
+    x = match_row(date, cell, _side)
+    return x["text"] if x else ""
+
+
+def _side_append(rows):
+    """接到 SIDE 檔尾 → 真的寫進去的列。拿到鎖之後再讀一次已經有的：兩個程序同時記同一個工作階段
+    （上一輪的背景程序還沒跑完、這一輪收尾又啟動一個）時，同一筆編輯只留一行；多個程序同時寫也不掉行。"""
+    if not rows:
+        return []
+    os.makedirs(LOCAL, exist_ok=True)
+    with H.locked(SIDE):
+        have = {x["tid"] for x in side_rows(include_skip=True)}
+        new = [r for r in rows if r[3] not in have]
+        if new:
+            H.append(SIDE, "".join("\t".join([date, re.sub(r"\s+", " ", cell)[:80], text, tid]) + "\n"
+                                   for date, cell, text, tid in new))
+    return new
+
+
+def retro_table():
+    """回顧紀錄表格的每一列 → [(日期, 專案那一格, 這一列有沒有自動格式的耗時)]。"""
+    path = os.path.join(LOCAL, "retro-log.md")
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().split("\n")
+    sec = next((i for i, l in enumerate(lines) if l.startswith("## 回顧紀錄")), None)
+    out = []
+    for l in lines[sec + 1:] if sec is not None else []:
+        if l.startswith("## "):
+            break
+        if re.match(r"^\| \d{4}-\d{2}-\d{2} ", l):
+            c = cells(l)
+            out.append((c[0], c[1] if len(c) > 1 else "", bool(DUR.search(l))))
+    return out
+
+
+def log_session(path):
+    """把這個工作階段新寫的回顧列的耗時記進 SIDE（stop_gate.py 收尾時在背景呼叫）。→ 新記幾列。
+
+    不直接改回顧紀錄：收尾 hook 一寫檔，同一個或別的工作階段下一次 Edit 回顧紀錄就會因為「檔案被改過」失敗。
+    只記回顧紀錄裡真的有的列（對不到的不記，測試用的假紀錄也就寫不進來）；看過的編輯都留一筆標記，下次不重算。"""
+    seen = {x["tid"] for x in side_rows(include_skip=True)}
+    table = retro_table()
+    out = []
+    for e in T.read_events(path, results=False):
+        if e.kind != "tool" or e.side or e.name not in ("Edit", "MultiEdit") or e.tid in seen:
+            continue
+        if not RETRO_ANY.search(e.inp.get("file_path") or ""):
+            continue
+        seen.add(e.tid)
+        best, best_score = None, 0
+        for ed in e.inp.get("edits") or [e.inp]:
+            for date, cell in _new_rows(ed.get("old_string"), ed.get("new_string")):
+                x = {"date": date, "cell": cell}
+                for d, c, _ in table:
+                    got, score = match_row(d, c, [x], with_score=True)
+                    if got and score > best_score:
+                        best, best_score = (d, c), score
+        if best:
+            out.append((best[0], best[1], fmt(measure(path, e.tid)), e.tid))
+        else:
+            out.append(("-", "", SKIP, e.tid))      # 只是改字、或那一列不在回顧紀錄裡
+    return sum(1 for r in _side_append(out) if r[2] != SKIP)
+
+
+def log_all(days):
+    """補記舊的：回顧紀錄裡沒有自動格式耗時（空白、手寫）的列，工作階段紀錄還在的就算出來記進 SIDE。→ (新記, 找不到紀錄)"""
+    table = retro_table()
+    have = side_rows()
+    ins = insertions(days)
+    owner = {}          # 一筆編輯只配給最像的那一列（同 fill）
+    for k, (d, c, _) in enumerate(table):
+        x, score = match_row(d, c, ins, with_score=True)
+        if x and score > owner.get(x["tid"], (None, -1))[1]:
+            owner[x["tid"]] = (k, score)
+    todo, missing = [], 0
+    for k, (d, c, has) in enumerate(table):
+        if has or match_row(d, c, have):
+            continue
+        x = match_row(d, c, ins)
+        if not x or owner.get(x["tid"], (None,))[0] != k:
+            missing += 1
+            continue
+        todo.append((x["path"], d, c, x["tid"]))
+    out = []
+    for path, d, c, tid in sorted(todo):        # 同一個紀錄檔的排在一起，measure 的快取才用得上
+        m = measure(path, tid)
+        if m:
+            out.append((d, c, fmt(m), tid))
+        else:
+            missing += 1
+    return len(_side_append(out)), missing
+
+
 # ---------------------------------------------------------------- 回填
 
 def fill(days, dry_run, recompute=False):
@@ -258,6 +390,7 @@ def fill(days, dry_run, recompute=False):
         lines[hdr + 1] = "|" + "---|" * len(head)
     ci = head.index(COL)
     ins = insertions(days)
+    side = side_rows()      # 收尾時自動記下的：工作階段紀錄已經被清掉的列靠它
     # 一筆編輯只配給最像的那一列（避免兩列算成同一段時間）
     owner = {}
     for i in range(hdr + 2, len(lines)):
@@ -288,6 +421,10 @@ def fill(days, dry_run, recompute=False):
             x = None                    # 這筆編輯配給了更像的另一列
         m = measure(x["path"], x["tid"]) if x else None
         new = fmt(m)
+        if not m:
+            s = match_row(c[0], c[1], side)
+            if s and parse_cell(s["text"]):
+                new, m = s["text"], True
         if new == c[ci].strip():
             kept += 1
             continue
@@ -321,7 +458,16 @@ def main():
     ap.add_argument("--recompute", action="store_true", help="改了算法後：自動算出的格子（含「—」）重算，手寫的不動")
     ap.add_argument("--days", type=int, default=45, help="只看最近幾天有更新的工作階段紀錄")
     ap.add_argument("--row", nargs=2, metavar=("DATE", "CELL"))
+    ap.add_argument("--log-session", metavar="紀錄檔", help="收尾 hook 用：把這個工作階段新寫的回顧列的耗時記進 round-times.tsv")
+    ap.add_argument("--log-all", action="store_true", help="補記舊的：沒有自動格式耗時的列，紀錄還在的都算出來記進 round-times.tsv")
     a = ap.parse_args()
+    if a.log_session:
+        print(f"記了 {log_session(a.log_session)} 列的耗時 → {SIDE}")
+        return 0
+    if a.log_all:
+        done, missing = log_all(a.days)
+        print(f"補記 {done} 列的耗時 → {SIDE}；找不到工作階段紀錄 {missing} 列")
+        return 0
     if a.row:
         x = match_row(a.row[0], a.row[1], insertions(a.days))
         print(x and {k: v for k, v in x.items() if k != "cell"})

@@ -47,6 +47,8 @@ CASES = [
     ("平台金鑰：AWS 報", "a.js", f'const k = "{AKIA}";\n', "雲端／平台金鑰（固定格式的 token）"),
     ("平台金鑰：GitHub 報", "deploy.sh", f"TOKEN={GHP}\n", "雲端／平台金鑰（固定格式的 token）"),
     ("平台金鑰：太短不報", "a.js", 'const k = "AKIA123";\n', None),
+    ("fetch 的 credentials 設定不報", "a.html", "fetch('/x', { credentials: 'same-origin', cache: 'no-store' })\n", None),
+    ("credentials 放真的值：報", "a.js", f"const c = {{ credentials: '{PW}xyz' }};\n", "金鑰／密碼寫死"),
     ("JWT：signWith 字串報", "J.java", f'Jwts.builder().signWith(SignatureAlgorithm.HS256, "{PW}xyzzy");\n', "JWT 簽章金鑰寫死"),
     ("JWT：signWith 變數不報", "J.java", 'Jwts.builder().signWith(key).setSubject("someone-subject");\n', None),
     ("設定檔：明碼報", "application.properties", f"spring.datasource.password={PW}\n", "設定檔內有明碼密碼或金鑰"),
@@ -124,6 +126,12 @@ CASES = [
     ("XSS：textContent 不報", "a.js", "el.textContent = msg;\n", None),
     ("CORS：* 報", "CorsConfig.java", 'config.addAllowedOrigin("*");\n', "CORS 允許所有來源"),
     ("CORS：指定網域不報", "CorsConfig.java", 'config.addAllowedOrigin("https://a.example.com");\n', None),
+    # L-274：第一個是真的寫壞過的寫法（100 KB 要一分鐘），第二個是改好的
+    ("遮蔽正規式：前後都沒上限 報", "Mask.java", r'"(\"(?:[\\w.-]*(?:password|passwd|pwd|secret|token)[\\w.-]*)\"\\s*:\\s*)"' + "\n", "遮機密的正規式可能很慢（關鍵字前後都沒上限；拿最長內容限時測）"),
+    ("遮蔽正規式：先看關鍵字再不回頭 不報", "Mask.java", r'"(\"(?=[\\w.-]*(?:passw|pwd|secret|token))[\\w.-]*+\"\\s*+:\\s*+)"' + "\n", None),
+    ("遮蔽正規式：\\w*password\\w* 報", "mask.py", r'RX = re.compile(r"\w*password\w*")' + "\n", "遮機密的正規式可能很慢（關鍵字前後都沒上限；拿最長內容限時測）"),
+    ("遮蔽正規式：固定欄名 不報", "Mask.java", r'"(\"(?:token|access_token)\"\\s*:\\s*)\"[^\"]*\""' + "\n", None),
+    ("遮蔽正規式：跟機密無關的關鍵字 不報", "a.js", r'const r = /\w*(?:foo|bar)\w*/;' + "\n", None),
     ("略過標記：同一行有 ignore 不報", "A.java", f'String password = "{PW}xyz"; // security-scan: ignore 測試假值\n', None),
     ("機密在註解裡也報", "A.java", f'// String password = "{PW}xyz";\n', "金鑰／密碼寫死"),
 ]
@@ -329,6 +337,25 @@ try:
     check("CLI：資料夾不存在結束碼 2", rc == 2, f"rc={rc}")
     rc, out = run_cli(clean, env=ENV)
     check("CLI：剛 init 沒有 commit 也能跑 diff", rc in (0, 1) and "掃描失敗" not in out, out[:300])
+
+    # Druid 舊版 starter：設定「沒寫」也要報（逐行規則看不到）
+    dr = os.path.join(tmp, "druid")
+    os.makedirs(dr)
+    git(dr, "init", "-q")
+    pom = "<dependency>\n<artifactId>druid-spring-boot-starter</artifactId>\n<version>%s</version>\n</dependency>\n"
+
+    def druid(version, conf, name="application.properties"):
+        for f in ("application.properties", "application.yml"):
+            if os.path.exists(os.path.join(dr, f)):
+                os.remove(os.path.join(dr, f))
+        open(os.path.join(dr, "pom.xml"), "w", encoding="utf-8").write(pom % version)
+        open(os.path.join(dr, name), "w", encoding="utf-8").write(conf)
+        return any("Druid 監控頁預設開著" in h[1] for h in ss.scan(dr, "all", rules=ss.RULES)[0])
+    check("Druid 1.1.9 沒寫關閉要報", druid("1.1.9", "server.port=80\n"))
+    check("Druid 1.1.9 關閉寫在註解裡照報", druid("1.1.9", "#spring.datasource.druid.stat-view-servlet.enabled=false\n"))
+    check("Druid 1.1.9 有關閉不報", not druid("1.1.9", "spring.datasource.druid.stat-view-servlet.enabled=false\n"))
+    check("Druid 1.1.9 YAML 有關閉不報", not druid("1.1.9", "spring:\n  datasource:\n    druid:\n      stat-view-servlet:\n        enabled: false\n", "application.yml"))
+    check("Druid 1.2.20 不報", not druid("1.2.20", "server.port=80\n"))
 
     # 本地規則
     open(os.path.join(local_dir, "security-rules.tsv"), "w", encoding="utf-8").write(

@@ -6,7 +6,8 @@
 掃兩種東西：
 1. 本地 `private-terms.txt` 列的字（公司名、專案名、人名、主機、內部路徑）——每個使用者自己維護
 2. 通用的個資樣式：email、私有 IP、Windows／macOS 使用者家目錄路徑
-另外順便檢查主檔 SKILL.md：不能寫日期（事件經過寫進踩坑表）、不能超過長度上限 MAIN_LIMIT。
+另外順便檢查主檔 SKILL.md 與步驟檔 references/steps.md：不能寫日期（事件經過寫進踩坑表）、
+不能超過長度上限（MAIN_LIMIT、STEPS_LIMIT）。
 
 用法：python -I check_shareable.py [--quiet]
   有發現就 exit 1，列出「檔案:行號  命中的字  該行開頭」。--quiet 只印總數。
@@ -66,26 +67,40 @@ def scan(terms):
     return hits
 
 
-# 主檔只寫規則：發生經過、日期寫在踩坑表那一列（L-xxx）。上限比整理後（2026-11 約 27.4 KB）多留一點；
+# 主檔只寫規則：發生經過、日期寫在踩坑表那一列（L-xxx）。上限比瘦身後（約 21.1 KB，
+# 中、大的需求才做的步驟細節已搬到 references/steps.md）多留一點；
 # 要加規則超過上限時，先把別處的細節搬到 references，不是調高上限。
-MAIN_LIMIT = 28_500
+MAIN_LIMIT = 21_800
+# 步驟檔一樣只寫規則；上限比搬過去時（約 9.3 KB）多留一點。
+STEPS_LIMIT = 10_500
 DATE = re.compile(r"\b20\d{2}-\d{2}-\d{2}\b")
+SLIM = [
+    ("SKILL.md", "主檔", MAIN_LIMIT, "把細節搬到 references，不是調高上限"),
+    ("references/steps.md", "步驟檔", STEPS_LIMIT, "經過寫進踩坑表、細節搬到別的 references，不是調高上限"),
+]
 
 
 def check_main():
-    """回傳主檔的問題（日期、超過長度上限）。"""
-    path = os.path.join(SKILL, "SKILL.md")
-    try:
-        raw = open(path, "rb").read()
-    except OSError:
-        return []
+    """回傳主檔與步驟檔的問題（日期、超過長度上限）。沒有步驟檔的舊安裝不算問題。"""
     problems = []
-    for no, line in enumerate(raw.decode("utf-8").splitlines(), 1):
-        if DATE.search(line):
-            problems.append(f"SKILL.md:{no}  主檔寫了日期（經過寫進踩坑表那一列，主檔只留規則＋編號）| {line.strip()[:60]}")
-    if len(raw) > MAIN_LIMIT:
-        problems.append(f"SKILL.md  {len(raw)} 位元組，超過上限 {MAIN_LIMIT}（把細節搬到 references，不是調高上限）")
+    for rel, label, limit, how in SLIM:
+        try:
+            raw = open(os.path.join(SKILL, *rel.split("/")), "rb").read()
+        except OSError:
+            continue
+        for no, line in enumerate(raw.decode("utf-8").splitlines(), 1):
+            if DATE.search(line):
+                problems.append(f"{rel}:{no}  {label}寫了日期（經過寫進踩坑表那一列，{label}只留規則＋編號）| {line.strip()[:60]}")
+        if len(raw) > limit:
+            problems.append(f"{rel}  {len(raw)} 位元組，超過上限 {limit}（{how}）")
     return problems
+
+
+def check_lessons():
+    """踩坑表兩層的格式與對應（每條規則都有細節、沒有寫成段落或欄位切錯的）。"""
+    sys.path.insert(0, os.path.join(SKILL, "scripts"))
+    import lessonlib
+    return lessonlib.check_layers()
 
 
 def main():
@@ -95,6 +110,10 @@ def main():
     for p in main_problems:
         print(p)
     print(f"主檔精簡檢查：{len(main_problems)} 項")
+    lesson_problems = check_lessons()
+    for p in lesson_problems:
+        print(p)
+    print(f"踩坑表兩層檢查：{len(lesson_problems)} 項")
     if "--quiet" not in sys.argv:
         for rel, no, found, head in hits:
             print(f"{rel}:{no}  {'、'.join(found)}  | {head}")
@@ -106,8 +125,8 @@ def main():
           ("" if not hits else "：" + "、".join(f"{k} {v}" for k, v in sorted(by_file.items()))))
     if not hits:
         print("注意：0 行只代表「清單上的字與通用樣式沒出現」，不代表沒有內部資訊。"
-              "第一次公開、或新增大量內容後，照 lessons-workflow L-259 請獨立審查員逐檔讀。")
-    sys.exit(1 if hits or main_problems else 0)
+              "第一次公開、或新增大量內容後，照踩坑表 L-259 請獨立審查員逐檔讀。")
+    sys.exit(1 if hits or main_problems or lesson_problems else 0)
 
 
 if __name__ == "__main__":

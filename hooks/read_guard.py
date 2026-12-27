@@ -4,7 +4,7 @@
 算這次 Read 實際會讀進來的字數（照 offset／limit），超過上限就擋；讀一小段不擋。
 
 擋下＝exit 2，stderr 的說明會回給 Claude。腳本自己出錯一律放行（exit 0）。
-上限 2 萬字是量過各檔的節才定的：踩坑表最大的一節約 1.7 萬字讀得到，整份（3～9 萬字）讀不到。
+上限 2 萬字是量過各檔的節才定的：一節都讀得到，整份的細節檔、回顧紀錄、改版紀錄（4～9 萬字）讀不到。
 設定：<本地>/config.json 的 "read_guard": {"max_chars": 20000}；設成 false 可關。
 測試：python -X utf8 -I test_read_guard.py
 """
@@ -18,8 +18,9 @@ DEFAULT_LIMIT = 2000
 FILES = {
     "retro-log.md": "要看最近幾列用 scripts/retro_tail.py；要加一列：Grep `^\\| 日期` 拿表頭的行號，Read 帶 offset＝那一行、limit 2 只讀表頭，再用 Edit 插在表頭下面第一列。",
     "skill-changelog.md": "要查某次改版用 Grep 找日期或關鍵字拿行號，再 Read 帶 offset＋limit 只讀那幾列；要加一列：Grep `^\\| 日期` 拿表頭的行號，Read 帶 offset＝那一行、limit 2，再 Edit。",
-    "lessons-tech.md": "先看 lessons.md 的索引找段落代號（T1～T7），Grep 段落標題或編號（L-xxx）拿行號，再 Read 帶 offset＋limit 只讀那一段。",
-    "lessons-workflow.md": "再犯最多的已在技能主檔〈必守規則〉；其餘 Grep 段落標題（W1～W6）或編號（L-xxx）拿行號，再 Read 帶 offset＋limit 只讀那一段。",
+    "lessons-tech.md": "先看 lessons.md 的索引找段落代號（T1a～T7），Grep `^## ` 拿行號，再 Read 帶 offset＋limit 只讀那一段。",
+    "lessons-workflow.md": "再犯最多的已在技能主檔〈必守規則〉；其餘 Grep `^## ` 拿段落（W1～W6）的行號，再 Read 帶 offset＋limit 只讀那一段。",
+    "lesson-details.md": "依編號查：`python -X utf8 -I scripts/lesson_id.py show L-xxx`，或 Grep `^### L-xxx` 帶 -A 4。要加一條就 Edit 加在檔尾。",
     "lessons-local.md": "Grep 編號或系統、主機關鍵字拿行號，再 Read 帶 offset＋limit 只讀那幾列。",
     "edge-case-checklist.md": "先 Grep `^## ` 看有哪幾節，再 Read 帶 offset＋limit 只讀跟這次有關的節。",
 }

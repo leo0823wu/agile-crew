@@ -20,13 +20,11 @@ import sys
 
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lessonlib as LL  # noqa: E402  踩坑表怎麼讀（規則層四欄、細節檔、本地五欄）
 import round_time as RT  # noqa: E402  耗時欄的格式（回填：round_time.py --fill）
 
 SKILL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REF = os.path.join(SKILL, "references")
 LOCAL = os.environ.get("AGILE_CREW_LOCAL") or os.environ.get("DEV_TEAM_LOCAL") or os.path.join(os.path.expanduser("~"), ".claude", "agile-crew-local")
-LESSON_FILES = (os.path.join(REF, "lessons-workflow.md"), os.path.join(REF, "lessons-tech.md"),
-                os.path.join(LOCAL, "lessons-local.md"))
 
 
 def read(path):
@@ -35,7 +33,8 @@ def read(path):
 
 
 def cells(line):
-    return [c.strip() for c in line.strip().strip("|").split("|")]
+    # 跳脫的 \| 是格子裡的字（例：指令裡的管線），不是欄位分隔（同 hooks/session_brief.py）
+    return [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
 
 
 def section(text, title):
@@ -80,10 +79,14 @@ def retro_rows():
             head = cells(line)
         if re.match(r"^\| \d{4}-\d{2}-\d{2} ", line):
             c = cells(line)
+            try:
+                day = datetime.date.fromisoformat(c[0])
+            except ValueError:      # 日期打錯的那一列跳過，不能讓整份指標出不來
+                continue
             mi = head.index("指標摘要") if "指標摘要" in head else 2
             di = head.index("耗時") if "耗時" in head else None
             rows.append({
-                "date": datetime.date.fromisoformat(c[0]),
+                "date": day,
                 "what": c[1],
                 "corr": num(r"糾正\s*(\d+)", c[mi]),
                 "ask": num(r"追問(?:狀況)?\s*(\d+)", c[mi]),
@@ -92,7 +95,9 @@ def retro_rows():
                 # 接手的工作階段才寫這兩項（references/handoff.md）；沒寫是 None，不當成 0
                 "h_ask": (lambda m: int(m.group(1)) if m else None)(re.search(r"接手問\s*(\d+)", c[mi])),
                 "h_redo": (lambda m: int(m.group(1)) if m else None)(re.search(r"接手重做\s*(\d+)", c[mi])),
-                "dur": RT.parse_cell(c[di]) if di is not None and di < len(c) else None,
+                # 耗時欄空白或手寫（「約 40 分」）→ 用收尾 hook 自動記下的（round_time.py --log-session）
+                "dur": (RT.parse_cell(c[di]) if di is not None and di < len(c) else None)
+                       or RT.parse_cell(RT.side_text(c[0], c[1])),
                 "done": len(re.findall(r"✅", " ".join(c[4:]))),
                 "open": len(re.findall(r"⏳", " ".join(c[4:]))),
             })
@@ -151,21 +156,12 @@ def weekly_trend(rows, weeks):
 
 
 def lessons():
-    out = []
-    for path in LESSON_FILES:
-        if not os.path.exists(path):
-            continue
-        name = os.path.basename(path)
-        sec = ""
-        for line in read(path).splitlines():
-            if line.startswith("## "):
-                sec = line[3:].split()[0]
-            elif re.match(r"^\| [LP]-\d", line) and not sec.startswith("本地細節"):
-                c = cells(line)
-                if len(c) >= 5:
-                    out.append({"id": c[0], "file": name, "sec": sec, "what": c[1], "how": c[3],
-                                "rep": int(c[-1]) if c[-1].isdigit() else 0})
-    return out
+    """每一列加上 full＝規則＋細節原文（找重複、看最新日期要用完整內容，只看規則那一句不夠）。"""
+    detail = LL.details()
+    rows = LL.rows()
+    for r in rows:
+        r["full"] = detail.get(r["id"]) or (r["what"] + r["how"])
+    return rows
 
 
 def skill_changes():
@@ -177,19 +173,22 @@ def skill_changes():
         if re.match(r"^\| \d{4}-\d{2}-\d{2} ", line):
             c = cells(line)
             if len(c) >= 5:
-                mark = "✅" if c[4].startswith("✅") else "❌" if c[4].startswith("❌") else "⏳"
-                out.append({"date": datetime.date.fromisoformat(c[0]), "what": c[1], "mark": mark})
+                try:
+                    day = datetime.date.fromisoformat(c[0])
+                except ValueError:      # 日期打錯的那一列跳過，跟回顧紀錄同一個寫法（L-001）
+                    continue
+                mark = next((m for m in ("✅", "❌", "➖") if c[4].startswith(m)), "⏳")
+                out.append({"date": day, "what": c[1], "mark": mark})
     return out
 
 
 def unmechanized(rows):
-    return [r for r in rows if r["rep"] >= 2
-            and ("⏳" in r["how"] or not re.search(r"機制|hook|Test|測試|腳本", r["how"]))]
+    return [r for r in rows if r["rep"] >= 2 and not LL.is_mechanized(r)]
 
 
 def similar_pairs(rows, top=5, floor=0.45):
     def norm(r):
-        return re.sub(r"[\s`*（）()，。、；：「」0-9a-zA-Z-]", "", r["what"] + r["how"])
+        return re.sub(r"[\s`*（）()，。、；：「」0-9a-zA-Z-]", "", r["full"])
     texts = [norm(r) for r in rows]
     pairs = []
     for i in range(len(rows)):
@@ -206,7 +205,7 @@ def similar_pairs(rows, top=5, floor=0.45):
 def possibly_stale(rows, today, days=90):
     out = []
     for r in rows:
-        dates = re.findall(r"(20\d\d)-(\d\d)-(\d\d)", r["what"] + r["how"])
+        dates = re.findall(r"(20\d\d)-(\d\d)-(\d\d)", r["full"])
         if r["rep"] == 0 and dates:
             newest = max(datetime.date(int(y), int(m), int(d)) for y, m, d in dates)
             if (today - newest).days > days:
@@ -232,13 +231,14 @@ def main():
     since = today - datetime.timedelta(days=a.days - 1)
 
     rr = retro_rows()
-    trend = ["## 每週趨勢（retro-log〈回顧紀錄〉；耗時由 round_time.py --fill 從工作階段紀錄算）",
+    trend = ["## 每週趨勢（retro-log〈回顧紀錄〉；耗時由收尾 hook 從工作階段紀錄自動算，記在 round-times.tsv）",
              "糾正、追問、QA 退回、重工是每列平均；耗時看中位數（少數超長的輪次會把平均拉歪）。"
              "實際工作＝耗時－等使用者－等外部。補寫＝被 retro_gate 擋下才補做的回顧，真正的工作在更早，不算耗時。"]
     trend += weekly_trend(rr, a.weeks)
     missing = sum(1 for r in rr if r["dur"] is None)
     if missing:
-        trend.append(f"\n（{missing} 列沒有耗時：跑 `python -I scripts/round_time.py --fill` 補；寫「—」的是找不到工作階段紀錄）")
+        trend.append(f"\n（{missing} 列沒有耗時：手寫的估計不算；工作階段紀錄還在的跑 `python -I scripts/round_time.py --log-all` 補記，"
+                     f"超過保留期的補不回來）")
     if a.trend:
         print("\n".join(trend))
         return
@@ -272,13 +272,13 @@ def main():
     sc_w = [s for s in sc if s["date"] >= since]
     cnt = lambda rows, m: sum(1 for s in rows if s["mark"] == m)  # noqa: E731
     p(f"- 這週改了技能 {len(sc_w)} 處（全部 {len(sc)} 處）")
-    p(f"- 成效：✅ 有效 {cnt(sc, '✅')}、❌ 沒效 {cnt(sc, '❌')}、⏳ 還沒機會驗證 {cnt(sc, '⏳')}")
+    p(f"- 成效：✅ 有效 {cnt(sc, '✅')}、❌ 沒效 {cnt(sc, '❌')}、⏳ 還沒機會驗證 {cnt(sc, '⏳')}、➖ 未驗證結案 {cnt(sc, '➖')}")
     for s in sc:
         if s["mark"] == "❌":
             p(f"  - ❌ {s['date']} {short(s['what'], 60)}（要換做法）")
     stale_pending = [s for s in sc if s["mark"] == "⏳" and (today - s["date"]).days > 30]
     if stale_pending:
-        p(f"- 超過 30 天還沒驗證：{len(stale_pending)} 處（看是沒碰到相關工作，還是忘了填）")
+        p(f"- 超過 30 天還沒驗證：{len(stale_pending)} 處（有證據的先填 ✅／❌，其餘跑 close_stale_changes.py --apply 結案）")
     p()
     p("## 踩坑表（lessons）")
     by_sec = {}

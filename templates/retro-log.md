@@ -1,12 +1,12 @@
 # 回顧紀錄（只在你的電腦、不分享）
 
 每次交付後的團隊回顧在〈回顧紀錄〉最上面加一列（做法見技能 `references/retro.md`）。這份會有專案名稱與使用者原話，所以不放在可分享的技能裡。
-開工時 `hooks/session_brief.py` 讀最近 8 列的 ⏳ 帶進對話；結束時 `hooks/stop_gate.py` 檢查 push 之後有沒有改過這份。
+開工時 `hooks/session_brief.py` 讀最近 7 天的 ⏳ 帶進對話（這個工作目錄對到的專案看到 30 天）；結束時 `hooks/stop_gate.py` 檢查 push 之後有沒有改過這份。
 
 **格式（腳本靠它解析，不要改）**：段落標題 `## 趨勢`、`## 回顧紀錄`；每列以 `| YYYY-MM-DD |` 開頭；
 「專案／這輪」開頭寫專案名稱（收尾 hook 用它對到專案紀錄）；
 「指標摘要」寫 `糾正 N`、`追問 N`、`QA 退回 N`、`重工 N`（接手別的工作階段交接的那一輪再加 `接手問 N`、`接手重做 N`；分輪交付的需求再加 `範圍 做完/講好`）；待辦寫 `⏳ <一句話>`，多項用「；」分開；
-「耗時」先留空，加完這一列跑 `python -I ~/.claude/skills/agile-crew/scripts/round_time.py --fill` 自動填（從工作階段紀錄算）。
+「耗時」留空、不要手寫估計：收尾 hook 會從工作階段紀錄算出來，記在同資料夾的 `round-times.tsv`（要填回這一欄再跑 `python -I ~/.claude/skills/agile-crew/scripts/round_time.py --fill`）。
 
 ## 趨勢（定期技能優化時加一列，最新在最上面）
 
