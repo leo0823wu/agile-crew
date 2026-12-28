@@ -423,6 +423,8 @@ def shell_effects(cmd, cwd):
                     k += 2
                 else:
                     k += 1
+            if toks[k:k + 1] == ["push"] and _dry_run(toks[k + 1:]):
+                continue                      # 試推，不會送出
             if k < len(toks) and toks[k] in GIT_CHANGE:
                 git_ops.append((toks[k], d))
             continue
@@ -458,6 +460,16 @@ def shell_effects(cmd, cwd):
 # ---------------------------------------------------------------- 一輪工作的判斷
 
 DEFAULT_TRIGGERS = ("retro", "push")
+
+
+def _dry_run(args):
+    """git push 的參數裡有 --dry-run／-n。註解與 $(…)、反引號裡的 -n 是別的指令的，看到就停。"""
+    for a in args:
+        if a in ("--dry-run", "-n"):
+            return True
+        if a.startswith("#") or "$(" in a or "`" in a:
+            return False
+    return False
 
 
 def signal_kinds(e):

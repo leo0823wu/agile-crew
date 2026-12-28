@@ -14,7 +14,8 @@ import json
 import re
 import sys
 
-PUSH = re.compile(r"(?:^|[\s;&|(])git(?:\.exe)?\s+(?:-C\s+\S+\s+|--no-optional-locks\s+)*push\b")
+# 後面帶 --dry-run／-n 的是試推，不會送出任何東西，不算交付（2026-12-28 誤判一次）
+PUSH = re.compile(r"(?:^|[\s;&|(])git(?:\.exe)?\s+(?:-C\s+\S+\s+|--no-optional-locks\s+)*push\b(?![^\n;&|$`#\"'()]*\s(?:--dry-run|-n)(?=\s|$))")
 RETRO = re.compile(r"retro-log\.md", re.IGNORECASE)
 
 REASON = (

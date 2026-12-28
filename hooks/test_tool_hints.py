@@ -54,6 +54,7 @@ def run(event, tool, cmd, session, **extra):
 S1, S2, S3 = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
 S4, S5, S6 = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
 P1, P2, P3, P4 = (str(uuid.uuid4()) for _ in range(4))
+Z1, Z2 = str(uuid.uuid4()), str(uuid.uuid4())
 write_sql = script("w.sql", "START TRANSACTION;\nINSERT INTO appdb.sample_table (A) SELECT 1;\n"
                    "DELETE r FROM sample_table_result r WHERE 1=0;\nCOMMIT;\n")
 read_sql = script("r.sql", "SELECT COUNT(*) FROM sample_table WHERE YEAR = '2026';\n")
@@ -111,6 +112,7 @@ def git_repo(name, change_detail=False, stage=True):
 
 R_ONE, R_BOTH, R_UNSTAGED = git_repo("one"), git_repo("both", change_detail=True), git_repo("unstaged", stage=False)
 S001 = str(uuid.uuid4())
+S028 = str(uuid.uuid4())
 cases = [
     # L-001 commit 前自動跑同一條規則檢查
     ("L-001：只改列表就 commit → 列出內頁那行", "PreToolUse", "Bash", 'git commit -m "改折後價"', S001, {"cwd": R_ONE}, "web/detail.html:2"),
@@ -245,6 +247,12 @@ cases = [
     ("推送：同工作階段第二次 → 安靜", "PreToolUse", "Bash", "git -C /x/repo push", S10, {}, None),
     ("推送：別的工作階段 git -C 路徑 push → 提醒", "PreToolUse", "Bash", "git -C /x/repo push -u origin dev", S11, {}, "L-028"),
     ("推送：git pull、git log 不算 → 安靜", "PreToolUse", "Bash", "git pull; git log --oneline pushed", S12, {}, None),
+    # L-028 正式機換版前提醒：QA 退回後修好的版本要再驗（每個工作階段只提醒一次）
+    ("換版：只跑 check → 安靜", "PreToolUse", "Bash", "python -I remote_run.py web /srv/d deploy.log '== 結果' 'bash deploy_x.sh check'", S028, {}, None),
+    ("換版：退回舊版 → 安靜", "PreToolUse", "Bash", "python -I remote_run.py web /srv/d deploy.log '== 結果' 'bash deploy_x.sh rollback'", S028, {}, None),
+    ("換版：只是看工具用法 → 安靜", "PreToolUse", "Bash", "sed -n 1,30p remote_run.py", S028, {}, None),
+    ("換版：跑 go → 提醒", "PreToolUse", "Bash", "python -I remote_run.py web /srv/d deploy.log '== 結果' 'bash deploy_x.sh go'", S028, {}, "L-028"),
+    ("換版：同工作階段第二次 → 安靜", "PreToolUse", "Bash", "python -I remote_run.py web /srv/d deploy.log '== 結果' 'bash deploy_x.sh go'", S028, {}, None),
     # L-072 臨時資料庫容器用 socket 判斷好了
     ("資料庫容器：腳本 mysqladmin ping 等好了 → 提醒", "PreToolUse", "Bash", f'bash "{db_ping_sh}"', S12, {}, "L-072"),
     ("資料庫容器：指令裡 select 1 沒帶 TCP → 提醒", "PreToolUse", "Bash",
@@ -288,9 +296,32 @@ cases = [
     ("JDK：Bash 指令前帶 JAVA_HOME= → 安靜", "PreToolUse", "Bash", "cd j8app && JAVA_HOME=/c/jdk8 ./mvnw test", J4, {}, None),
     ("JDK：專案本來就是 17 → 安靜", "PreToolUse", "PowerShell", "cd j17app; .\\mvnw.cmd test", J5, {}, None),
     ("JDK：mvnw 只是 dependency:tree → 安靜", "PreToolUse", "PowerShell", "cd j8app; .\\mvnw.cmd dependency:tree", J6, {}, None),
+    ("推送：試推 --dry-run → 安靜", "PreToolUse", "Bash", "git push --dry-run origin main", str(uuid.uuid4()), {}, None),
+    ("log 歸零：主機上 docker logs 數錯誤是 0 → 提醒", "PostToolUse", "Bash", "ssh.exe h \"docker logs --since 3h web 2>&1 | grep -c 'Access denied'\"", Z1,
+     {"tool_response": {"stdout": "0\n", "stderr": ""}}, "L-062"),
+    ("log 歸零：同一工作階段第二次 → 安靜", "PostToolUse", "Bash", "ssh.exe h 'docker logs web 2>&1 | grep -c Exception'", Z1,
+     {"tool_response": {"stdout": "0\n", "stderr": ""}}, None),
+    ("log 歸零：主機上 grep 再 wc -l → 提醒", "PostToolUse", "Bash", "ssh.exe h 'grep -i exception /x/catalina.out | wc -l'", str(uuid.uuid4()),
+     {"tool_response": {"stdout": "0\n", "stderr": ""}}, "L-062"),
+    ("log 歸零：本機測試的 log → 安靜", "PostToolUse", "Bash", "docker logs web 2>&1 | grep -c Exception", Z2,
+     {"tool_response": {"stdout": "0\n", "stderr": ""}}, None),
+    ("log 歸零：一行「標籤: 0」→ 提醒", "PostToolUse", "PowerShell", "ssh h 'echo err: $(grep -ci error /x/app.log)'", str(uuid.uuid4()),
+     {"tool_response": {"stdout": "err: 0\n", "stderr": ""}}, "L-062"),
+    ("log 歸零：樣式裡有 | → 提醒", "PostToolUse", "Bash", "ssh.exe h 'grep -cE \"WARN|ERROR\" /x/app.log'", str(uuid.uuid4()),
+     {"tool_response": {"stdout": "  0\n", "stderr": ""}}, "L-062"),
+    ("log 歸零：--count、zgrep → 提醒", "PostToolUse", "Bash", "ssh.exe h 'zgrep --count error /x/app.log.gz'", str(uuid.uuid4()),
+     {"tool_response": {"stdout": "0\n", "stderr": ""}}, "L-062"),
+    ("log 歸零：0 是結束碼 → 安靜", "PostToolUse", "Bash", "ssh.exe h 'grep -c error /x/app.log; echo rc=$?'", Z2,
+     {"tool_response": {"stdout": "5\nrc=0\n", "stderr": ""}}, None),
+    ("log 歸零：數到 10 → 安靜", "PostToolUse", "Bash", "ssh.exe h 'docker logs web 2>&1 | grep -c Exception'", Z2,
+     {"tool_response": {"stdout": "10\n", "stderr": ""}}, None),
+    ("log 歸零：數的不是 log → 安靜", "PostToolUse", "Bash", "ssh.exe h 'grep -c error /x/Main.java'", Z2,
+     {"tool_response": {"stdout": "0\n", "stderr": ""}}, None),
+    ("log 歸零：數的不是錯誤 → 安靜", "PostToolUse", "Bash", "ssh.exe h 'grep -c login /x/app.log; grep error /x/app.log'", Z2,
+     {"tool_response": {"stdout": "0\n", "stderr": ""}}, None),
 ]
 # 只在 Windows 成立的案例（PowerShell 反斜線路徑：macOS／Linux 的反斜線不是路徑分隔，找不到檔本來就不提醒）
-WINDOWS_ONLY = {"執行前：PowerShell $env: 路徑 → 提醒"}
+WINDOWS_ONLY = {"執行前：PowerShell $env: 路徑 → 提醒", "對照組：PowerShell 變數 $d\\mutate.ps1 → 提醒"}
 missing = WINDOWS_ONLY - {c[0] for c in cases}
 fail = 1 if missing else 0
 if missing:

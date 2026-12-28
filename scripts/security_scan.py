@@ -694,6 +694,16 @@ DRUID_OFF = re.compile(r'(?m)^(?!\s*#).*stat-?view-?servlet\.enabled\s*[=:]\s*["
 DRUID_OFF_YAML = re.compile(r'(?m)^\s*stat-?view-?servlet\s*:\s*\n(?:\s*#.*\n)*\s*enabled\s*:\s*["\']?false', re.I)
 
 
+VERSION_VAR = re.compile(r'\$\{?([\w.\-]+)\}?')
+
+
+def _version_value(text, var):
+    """${druid.version} → 同一個檔裡 <druid.version>1.1.9</…> 或 druidVersion = '1.1.9' 的值；找不到就原樣。"""
+    k = re.escape(var.group(1))
+    m = re.search(r'<' + k + r'>\s*([\d.]+)\s*</|\b' + k + r'["\']?\s*[=,]\s*["\']([\d.]+)["\']', text)
+    return (m.group(1) or m.group(2)) if m else var.group(0)
+
+
 def druid_default_on(repo):
     """Druid starter 1.1.9 以下不寫設定就會開監控頁，逐行規則看不到「沒寫」。回傳依賴檔的 檔案:行號。"""
     found, off = [], False
@@ -708,8 +718,12 @@ def druid_default_on(repo):
             with open(p, encoding='utf-8', errors='replace') as h:
                 text = h.read()
             if conf:
-                off = off or bool(DRUID_OFF.search(text) or DRUID_OFF_YAML.search(text))
+                # YAML 攤平後再看一次：enabled 不是第一個鍵時，DRUID_OFF_YAML 對不到
+                flat = '\n'.join(yaml_lines(text.splitlines())) if low.endswith(('.yml', '.yaml')) else ''
+                off = off or bool(DRUID_OFF.search(text) or DRUID_OFF_YAML.search(text) or DRUID_OFF.search(flat))
                 continue
+            # 版本寫成變數（<version>${druid.version}</version>）：同一個檔裡找得到值就代回去；行號不變
+            text = VERSION_VAR.sub(lambda v: _version_value(text, v), text)
             for m in DRUID_STARTER.finditer(text):
                 if tuple(map(int, m.groups())) <= (1, 1, 9):
                     line = text.count('\n', 0, m.start()) + 1

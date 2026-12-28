@@ -143,7 +143,7 @@ def python_inline_problem(cmd):
         rest = cmd[m.end():]
         line = rest.split("\n", 1)[0]
         # heredoc 只看這支 python 自己那一段：引號裡的字不算、接在 ; && | 後面的下一個指令不算
-        own = re.split(r"[;&|]", re.sub(r"\d*>&\d*|&>", " ", strip_quoted(line)), 1)[0]  # 2>&1 不是分段
+        own = re.split(r"[;&|]", re.sub(r"\d*>&\d*|&>", " ", strip_quoted(line)), maxsplit=1)[0]  # 2>&1 不是分段
         if "<<" in own:
             return "用 heredoc 餵給 python"
         i = 0
@@ -423,9 +423,36 @@ def msys_path_problem(cmd):
     m = DOCKER_SLASH_ENV.search(cmd)
     if m:
         return "docker 環境變數的值是斜線開頭：" + m.group(0).split()[-1]
-    # 單引號裡是送到別台或交給別的程式的字，不算
-    m = SHELL_SLASH_ENV.search(re.sub(r"'[^'\n]* [^'\n]*'", "''", cmd))
+    # 單引號裡有空白的整段是送到別台或交給別的程式的字，不算
+    m = SHELL_SLASH_ENV.search(re.sub(r"'[^'\n]* [^'\n]*'", "''", drop_data(cmd)))
     return "環境變數的值是斜線開頭：" + m.group(1) if m else None
+
+
+# 只有這幾種指令的引號內容是資料（搜尋樣式、commit 訊息），其他（bash -lc、cmd /c、eval、echo … | sh、ssh）都可能被執行，一律照看
+DATA_CMD = re.compile(r"^\s*(?:\w+=\S*\s+)*(?:timeout\s+\S+\s+)?(?:[^\s\"']*/)?(?:[efz]?grep|rg|git(?:\s+-[Cc]\s+\S+|\s+--[\w-]+)*\s+(?:commit|tag|log))\s")
+SHELL_TOKEN = re.compile(r"\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|\"(?:\\.|[^\"\\])*\"|(?<!\S)#[^\n]*|[;&|\n()`]", re.S)
+
+
+def drop_data(cmd):
+    """拿掉註解，以及搜尋、commit 指令引號裡的字（Bash 語法）。引號裡有 $(…) 或反引號的會執行，留著。"""
+    out, pos, seg = [], 0, ""
+    for m in SHELL_TOKEN.finditer(cmd):
+        plain, tok = cmd[pos:m.start()], m.group(0)
+        out.append(plain)
+        seg += plain
+        pos = m.end()
+        if tok[0] == "#":
+            continue
+        if tok in ";&|\n()`":
+            seg = ""
+        elif tok[0] in "'\"$":
+            if DATA_CMD.match(seg) and not (tok[0] == '"' and re.search(r"\$\(|`", tok)):
+                tok = '""'
+            seg += tok
+        else:
+            seg += tok
+        out.append(tok)
+    return "".join(out) + cmd[pos:]
 
 
 # L-223：資料庫映像檔（mariadb／mysql／postgres）宣告 VOLUME，`docker rm -f` 只刪容器、資料留在匿名磁碟區。
@@ -474,7 +501,7 @@ def strip_heredoc_bodies(cmd):
 # L-080 第三次：使用者給了新機器的 IP＋port＋帳號，沒讀部署說明文件就自己先 ssh 試、再手寫佈公鑰指令
 #（pipe 公鑰給 ssh、登入後多步驟），規則寫在文件和踩坑表都沒擋住 → 指令當下擋。
 # 判斷：ssh／scp 指令裡出現「帳號@IPv4」而這個 IP 不在 ~/.ssh/config 的 HostName／Host 裡＝還沒建過的新機器。
-SSH_USER_IP = re.compile(r"[\w.\-]+@(\d{1,3}(?:\.\d{1,3}){3})\b")
+SSH_USER_IP = re.compile(r"(?<![\w.\-])[\w.\-]+@(\d{1,3}(?:\.\d{1,3}){3})\b")
 MSG_NEW_HOST = (
     "已擋下（自動檢查 L-080）：{why}。新機器先不要自己 ssh 試，也不要手寫佈公鑰指令"
     "（pipe 公鑰給 Windows 的 ssh 會被當密碼吃掉、authorized_keys 變 0 bytes）。\n"
@@ -653,8 +680,18 @@ def ps_case_problem(cmd):
 
 # L-028 再犯 2 次（2026-11-30）：tool_hints 的提醒跟 git push 同時送達，推送已經跑完才看到。
 # 改成擋下：指令最後要寫一行註解說明誰驗過（或是小的需求），才放行。
-GIT_PUSH_CMD = re.compile(r"\bgit\b(?:\s+-C\s+\S+)?(?:\s+-c\s+\S+)*\s+push\b")
+# 後面帶 --dry-run／-n 的是試推，不會送出，不擋
+GIT_PUSH_CMD = re.compile(r"\bgit\b(?:\s+-C\s+\S+)?(?:\s+-c\s+\S+)*\s+push\b(?![^\n;&|$`#\"'()]*\s(?:--dry-run|-n)(?=\s|$))")
 PUSH_ACK = re.compile(r"#\s*驗收[:：]\s*\S")
+
+
+def pushes(cmd, tool="Bash"):
+    """指令真的會推送。搜尋樣式、commit 訊息、註解裡只是提到的不算；PowerShell 的引號規則不同，不去引號、寧可多擋。"""
+    text = strip_heredoc_bodies(cmd)
+    return bool(GIT_PUSH_CMD.search(drop_data(text) if tool == "Bash" else text))
+
+
+
 MSG_PUSH_QA = (
     "已擋下（L-028）：要推送了，先說明驗收。中、大的需求推之前要有獨立驗收（QA 子代理看 diff、出對抗測試），"
     "自己跑的測試與回歸不算。驗過的話在指令最後加一段註解再推，例：`git push ... # 驗收：QA 子代理 2 輪通過`；"
@@ -684,7 +721,7 @@ _GIT_ARG = r"""(?:[^\s"']*(?:"[^"]*"|'[^']*'))+[^\s"']*|\S+"""          # 值可
 GIT_COMMIT_CMD = re.compile(r"\bgit\b((?:\s+(?:-C|-c)\s+(?:" + _GIT_ARG + r")|\s+--[\w-]+(?:=\S+)?)*)\s+commit(?![-\w])")
 SECRET_ACK = re.compile(r"#\s*機密檢查[:：]\s*\S")
 QUOTED = re.compile(r'"(?:\\.|[^"\\])*"|\'[^\']*\'')                     # 放行註解要在引號外（不能藏在 commit 訊息裡）
-CD_CMD = re.compile(r"""(?:^|[;&|\n(]\s*)(?:cd|Set-Location|sl|pushd|Push-Location)\s+(?:-Path\s+|-LiteralPath\s+)?("[^"]+"|'[^']+'|[^\s;&|]+)""", re.I)
+CD_CMD = re.compile(r"""(?:^|[;&|\n(])[ \t]*(?:cd|Set-Location|sl|pushd|Push-Location)\s+(?:-Path\s+|-LiteralPath\s+)?("[^"]+"|'[^']+'|[^\s;&|]+)""", re.I)
 MSG_COMMIT_SECRET = (
     "已擋下（commit 前機密檢查）：要 commit 的內容疑似有機密。進了版控就算之後刪掉也留在歷史裡，推上去就要當成外洩。\n{why}\n"
     "處理：①真的機密 → 移到環境變數或不進版控的設定檔（.env 要列進 .gitignore），用 `git restore --staged <檔>` 拿出暫存區；"
@@ -897,7 +934,7 @@ def main():
         if why:
             print(MSG_COMMIT_SECRET.format(why=why), file=sys.stderr)
             return 2
-        if GIT_PUSH_CMD.search(strip_heredoc_bodies(cmd_text)) and not PUSH_ACK.search(cmd_text):
+        if pushes(cmd_text, tool) and not PUSH_ACK.search(cmd_text):
             print(MSG_PUSH_QA, file=sys.stderr)
             return 2
         # L-070 再犯：提醒放在 tool_hints 時指令照跑，CRLF 檔被 Git Bash 的 sed -i 改成 LF（新加的行 LF、修補時整檔 CR 被拿掉）

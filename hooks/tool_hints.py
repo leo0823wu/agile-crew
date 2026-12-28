@@ -31,6 +31,9 @@ L-282 子代理沒指定模型：
 L-188 終端機分頁等使用者輸入：
   - 執行後：run_in_terminal 跑的指令（或它執行的 .sh／.ps1）會停下來等輸入（read -s／read -p／Read-Host／getpass、ssh、sudo）
     → 提醒馬上用 show_pane 把那個分頁打到前面、照抄最後一行提示（2026-11-10 背景分頁開了，使用者說「我沒看到輸入密碼的畫面」）
+L-062 錯誤數到 0 就說修好：
+  - 執行後：指令經 ssh 在主機的 log（docker logs、journalctl、*.log）裡數錯誤筆數，輸出有一行是 0
+    → 提醒先寫明錯誤由什麼觸發、修改後再跑過一次才算；每個工作階段一次
 踩坑表的格式（L-316）：
   - 執行前：Edit／Write 技能的 lessons-workflow.md／lessons-tech.md，新寫的列不是四欄（規則層）、寫成段落、規則太長
     → 提醒改成「規則一列＋細節一段」（還開著的工作階段、別的裝置會照舊的五欄寫法加）
@@ -67,10 +70,10 @@ HANG_055 = ("L-055：Bash 逾時了。如果剛才是簡單指令（cat／sed／
             "要清殘留程序可用 PowerShell `Get-Process bash | Stop-Process`（先確認沒有自己要的背景工作）。"
             "如果是本來就要跑很久的工作（上傳、建置、測試），改用 run_in_background。")
 SH_FILE = re.compile(r"(?:^|[\s;&|(\"'])(?:bash|sh)\s+[\"']?([^\s\"']+\.sh)\b")
-GIT_PUSH = re.compile(r"\bgit\b(?:\s+-C\s+\S+)?(?:\s+-c\s+\S+)*\s+push\b")
+GIT_PUSH = re.compile(r"\bgit\b(?:\s+-C\s+\S+)?(?:\s+-c\s+\S+)*\s+push\b(?![^\n;&|$`#\"'()]*\s(?:--dry-run|-n)(?=\s|$))")
 # L-001：commit 前自動跑 scripts/same_rule_check.py，列出「這次改掉的寫法還留在哪些沒動到的地方」
 GIT_COMMIT = re.compile(r"""\bgit\b(?:\s+-C\s+("[^"]+"|'[^']+'|\S+))?(?:\s+-c\s+\S+)*\s+commit(?![-\w])""")
-CD_TO = re.compile(r"""(?:^|[;&|\n(]\s*)(?:cd|Set-Location|sl|pushd|Push-Location)\s+(?:-Path\s+|-LiteralPath\s+)?("[^"]+"|'[^']+'|[^\s;&|]+)""", re.I)
+CD_TO = re.compile(r"""(?:^|[;&|\n(])[ \t]*(?:cd|Set-Location|sl|pushd|Push-Location)\s+(?:-Path\s+|-LiteralPath\s+)?("[^"]+"|'[^']+'|[^\s;&|]+)""", re.I)
 SAME_RULE_001 = ("L-001 同一條規則檢查（commit 前自動跑 `scripts/same_rule_check.py`）：\n{report}\n"
                  "逐一看：同一個價格／條件／文案／防護在另一處也要改的，先改再 commit；不用改的，交付報告寫一句為什麼。")
 SAME_RULE_SLOW = ("L-001：這次改動太大，同一條規則檢查 {sec} 秒內沒跑完。commit 後手動跑 "
@@ -78,6 +81,10 @@ SAME_RULE_SLOW = ("L-001：這次改動太大，同一條規則檢查 {sec} 秒�
 SAME_RULE_BUDGET = 5
 PUSH_QA_028 = ("L-028：要推送了。中、大的需求推之前要有獨立驗收（QA 子代理看 diff、出對抗測試），自己跑的測試與回歸不算；"
                "還沒驗就先開 QA，驗完再推。小的需求忽略這則。")
+DEPLOY_QA_028 = ("L-028：要在正式環境換版了。QA 上一輪如果是退回，修好的這一版要再請獨立 QA 看過才上線；"
+                 "自己重跑測試不算。還沒驗就先開 QA；已經驗過或小的需求就忽略。")
+# 用 remote_run.py 在主機上跑「<腳本>.sh go」才算（check、rollback、讀檔都不算）
+DEPLOY_GO = re.compile(r"remote_run\.py\b.*\.sh\s+go\b", re.S)
 MIGRATE_105 = ("L-105：這是在把 repo 整批推到新主機嗎？只推 `refs/heads/*` 會漏掉只存在遠端追蹤裡的分支（本機常只有 master）。"
                "要一起推 `refs/remotes/origin/<分支>:refs/heads/<分支>`（本機沒有同名分支的那些），加 tags；"
                "推之前查 shallow、LFS；推完 `ls-remote` 逐分支比對 SHA 才改本機遠端。")
@@ -89,7 +96,7 @@ READERS_159 = ("L-159：這支 SQL 會寫入 {tables}。寫之前要知道還有
                "兩次都是使用者提醒或做完才發現（共用設定表被別的系統讀；另一頁也顯示同一份資料、而且讀法早就錯了）。"
                "跑 `python -X utf8 -I ~/.claude/skills/agile-crew/scripts/find_table_readers.py <工作區根目錄> {tables}`，"
                "把每個讀取處放進計畫逐一判斷這次會不會影響它。這個工作階段已經查過就忽略。")
-SQL_FILE = re.compile(r"((?:[A-Za-z]:)?[^\s\"'<>|;&]+\.sql)\b", re.I)
+SQL_FILE = re.compile(r"(?<![^\s\"'<>|;&])((?:[A-Za-z]:)?[^\s\"'<>|;&]+\.sql)\b", re.I)
 # 真的在執行 SQL 檔(cat／Read 看內容不算):mysql、psql 這類用戶端,或專案自己的執行腳本(名稱含 db_local、run_sql、db_sql)
 EXEC_SQL = re.compile(r"\b(?:mysql|mariadb|psql|sqlcmd|db_local|run_sql|db_sql)\w*|<\s*\S+\.sql", re.I)
 SQL_WRITE = re.compile(r"\b(?:insert\s+(?:ignore\s+)?into|replace\s+into|update|delete\s+(?:\w+\s+)?from|alter\s+table|truncate(?:\s+table)?)"
@@ -203,7 +210,7 @@ def db_ready_by_socket(cmd, cwd):
 MVN_GOAL = re.compile(r"(?:^|[\s;&|(/\\])(?:mvnw(?:\.cmd)?|mvn(?:\.cmd)?)\s[^\n;&|]*?(?<=\s)(?:clean\s+)?(?:test|verify|package|install|spring-boot:run)\b", re.I)
 JAVA_HOME_SET = re.compile(r"\bJAVA_HOME\s*=|\$env:JAVA_HOME\s*=|\btoolchains?\b", re.I)
 POM_JAVA = re.compile(r"<(?:java\.version|maven\.compiler\.(?:source|target|release))>\s*(1\.8|8|11)\s*<", re.I)
-CD_DIR = re.compile(r"(?:^|[;&|(]\s*)(?:cd|Set-Location|pushd)\s+(?:-Path\s+)?(\"[^\"]+\"|'[^']+'|[^\s;&|]+)", re.I)
+CD_DIR = re.compile(r"(?:^|[;&|\n(])[ \t]*(?:cd|Set-Location|pushd)\s+(?:-Path\s+)?(\"[^\"]+\"|'[^']+'|[^\s;&|]+)", re.I)
 POM_FLAG = re.compile(r"\s-f\s+(\"[^\"]+\"|'[^']+'|\S+)")
 JDK_122 = ("L-122：{pom} 指定 Java {v}，這個指令卻沒設 JAVA_HOME，會用這台預設的 JDK（可能是 17）。"
            "JDK 17 在沙箱起內嵌 Tomcat 會 `Unable to establish loopback connection`，測試用到新版 API 也照樣會過，結果跟專案實際環境不同。"
@@ -297,6 +304,29 @@ PS_ENC_OK = re.compile(r"\$OutputEncoding|InputEncoding", re.I)
 PS_PIPE_052 = ("L-052：這支 .ps1 把變數用管線接給外部程式，卻沒設輸入編碼：PowerShell 5.1 可能在最前面多送 BOM、中文變問號，"
                "金鑰、密碼、SQL 收到的第一個字就是錯的。開頭加 "
                "`[Console]::InputEncoding = $OutputEncoding = New-Object System.Text.UTF8Encoding($false)`，收的那一端先檢查長度或格式再動手。")
+
+
+# L-062：log 裡數錯誤數到 0，就回報「修好了」「停了」；錯誤其實要等某個排程或動作才會觸發
+LOG_SRC = re.compile(r"\bdocker(?:-compose|\s+compose)?\s+logs\b|\bjournalctl\b|\.log\b|\bcatalina\b|access_log", re.I)
+_ERR = r"(?:error|exception|fail|denied|refused|timed?\s?out|錯誤|失敗)"
+GREP_SEG = re.compile(r"\b[efz]?grep\b((?:[^;&|\n'\"]|'[^'\n]*'|\"[^\"\n]*\")*)", re.I)      # 一個 grep 和它的參數；引號裡的 | 是樣式
+GREP_COUNT = re.compile(r"\s-[a-z]*c[a-z]*\b|\s--count\b", re.I)
+ERR_WORD = re.compile(_ERR, re.I)
+LOG_COUNT = re.compile(_ERR + r"[^\n;&]*\|\s*wc\s+-l\b|log_daily_count", re.I)
+REMOTE = re.compile(r"\bssh(?:\.exe)?\b|run_remote", re.I)      # 只看遠端主機：本機測試、建置的 log 數到 0 很平常（回放 24 個工作階段有 17 個是這種）
+ZERO_LINE = re.compile(r"(?mi)^(?![^\n]*\b(?:rc|exit|exitcode|ret|status)\s*[:=])[ \t]*(?:[^\n]*[:=：][ \t]*)?0[ \t\r]*$")
+ZERO_062 = ("L-062：log 裡這個錯誤是 0 筆，不等於修好了。回報「修好／停了」之前先寫清楚兩件事：①這個錯誤由什麼觸發（排程幾點跑、誰按了什麼）"
+            "②修改之後那件事已經再發生過至少一次。還沒再跑過就回報「還沒驗到，等 <什麼時候> 再看」。"
+            "影響多大（漏幾筆、壞多久）也要線上紀錄的數字，沒查到就寫「不知道」，不用程式版本推算。只是在盤點、不下結論就忽略。")
+
+
+def counts_errors(cmd):
+    return bool(LOG_COUNT.search(cmd)) or any(GREP_COUNT.search(s) and ERR_WORD.search(s) for s in GREP_SEG.findall(cmd))
+
+
+def log_zero_count(cmd, out):
+    """在遠端主機的 log 裡數錯誤，而且輸出有一行是 0。"""
+    return bool(REMOTE.search(cmd) and LOG_SRC.search(cmd) and counts_errors(cmd) and ZERO_LINE.search(out))
 
 
 def piped_exit_code(text):
@@ -726,6 +756,12 @@ def main():
                 st["push_qa_hinted"] = True
                 save_state(session, st)
                 hints.append(PUSH_QA_028)
+        if DEPLOY_GO.search(cmd):
+            st = load_state(session)
+            if not st.get("deploy_qa_hinted"):
+                st["deploy_qa_hinted"] = True
+                save_state(session, st)
+                hints.append(DEPLOY_QA_028)
         if remote_restart_unchecked(cmd, data.get("cwd")):
             hints.append(RESTART_156)
         if db_ready_by_socket(cmd, data.get("cwd")):
@@ -787,6 +823,14 @@ def main():
             state["bash_timeouts"] = state.get("bash_timeouts", 0) + 1
             save_state(session, state)
             hints.append(HANG_055)
+        resp = data.get("tool_response")
+        out = str(resp.get("stdout") or "") if isinstance(resp, dict) else str(resp or "")
+        if log_zero_count(cmd, out[:20000]):
+            state = load_state(session)
+            if not state.get("log_zero_hinted"):
+                state["log_zero_hinted"] = True
+                save_state(session, state)
+                hints.append(ZERO_062)
         if hints:
             emit(event, "\n".join(hints))
 

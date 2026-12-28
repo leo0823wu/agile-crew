@@ -356,6 +356,14 @@ try:
     check("Druid 1.1.9 有關閉不報", not druid("1.1.9", "spring.datasource.druid.stat-view-servlet.enabled=false\n"))
     check("Druid 1.1.9 YAML 有關閉不報", not druid("1.1.9", "spring:\n  datasource:\n    druid:\n      stat-view-servlet:\n        enabled: false\n", "application.yml"))
     check("Druid 1.2.20 不報", not druid("1.2.20", "server.port=80\n"))
+    yml = "spring:\n  datasource:\n    druid:\n      stat-view-servlet:\n        url-pattern: /druid/*\n        enabled: %s\n"
+    check("Druid YAML 的 enabled 不是第一個鍵、有關閉不報", not druid("1.1.9", yml % "false", "application.yml"))
+    check("Druid YAML 的 enabled 不是第一個鍵、開著照報", druid("1.1.9", yml % "true", "application.yml"))
+    var = "${druid.version}</version>\n</dependency>\n<properties><druid.version>%s</druid.version></properties>\n<version>"
+    check("Druid 版本寫成變數（1.1.9）要報", druid(var % "1.1.9", "server.port=80\n"))
+    check("Druid 版本寫成變數（1.2.20）不報", not druid(var % "1.2.20", "server.port=80\n"))
+    check("Druid 版本寫在 set('…', '…') 要報", druid("${druid.version}</version>\nset('druid.version', '1.1.9')\n<version>", "server.port=80\n"))
+    check("Druid 版本變數找不到值不報、不當掉", not druid("${other.version}", "server.port=80\n"))
 
     # 本地規則
     open(os.path.join(local_dir, "security-rules.tsv"), "w", encoding="utf-8").write(

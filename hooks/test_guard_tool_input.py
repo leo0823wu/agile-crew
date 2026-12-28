@@ -8,6 +8,12 @@ def run(payload, env=None):
                        env=dict(os.environ, **(env or {})))
     return r.returncode, r.stderr.decode("utf-8", "replace")
 
+def run_all(jobs):
+    """每個案例各開一個程序、互不相依，同時跑 4 個；結果照原本順序回來。"""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(lambda j: run(*j), jobs))
+
 def edit(old, new):
     return {"tool_name": "Edit", "tool_input": {"file_path": "x.txt", "old_string": old, "new_string": new}}
 
@@ -157,8 +163,7 @@ cases = [
 fail = 0
 # 上面的預期是照 Windows（Git Bash）寫的，一律模擬 Windows 跑：在 macOS／Linux 也能驗到這段判斷，
 # 不會因為跑的機器不同而失敗（2026-11-24 Mac 跑出 11 項失敗，都是下面這幾條 Git Bash 專屬規則）。
-for name, payload, want in cases:
-    code, err = run(payload, {"AGILE_CREW_GUARD_OS": "nt"})
+for (name, payload, want), (code, err) in zip(cases, run_all([(p, {"AGILE_CREW_GUARD_OS": "nt"}) for _, p, _ in cases])):
     ok = code == want
     fail += not ok
     print(("PASS" if ok else "FAIL"), name, "exit", code, "(want", want, ")")
@@ -177,8 +182,7 @@ posix_cases = [("非 Windows 不擋：" + n, pl, 0) for n, pl in picked] + [
 ]
 # 其餘案例在非 Windows 的結果要跟 Windows 一樣（證明只有 Git Bash 專屬規則放行，其他不會誤擋或漏擋）
 posix_cases += [("非 Windows 同 Windows：" + n, pl, w) for n, pl, w in cases if n not in GITBASH_ONLY]
-for name, payload, want in posix_cases:
-    got = run(payload, {"AGILE_CREW_GUARD_OS": "posix"})[0]
+for (name, payload, want), (got, _) in zip(posix_cases, run_all([(p, {"AGILE_CREW_GUARD_OS": "posix"}) for _, p, _ in posix_cases])):
     ok = got == want
     fail += not ok
     print("PASS" if ok else "FAIL", name, got)
@@ -240,6 +244,32 @@ pw_cases += [
     ("msys-path：值不是斜線開頭不擋", sh("docker run -e SERVER_PORT=8080 -e U='jdbc:mysql://db/x' img"), WIN, 0),
     ("msys-path：// 開頭不擋", sh("docker run -e P=//server/share img"), WIN, 0),
     ("msys-path：-v 掛載路徑不擋", sh("docker run -v /c/data:/data img"), WIN, 0),
+    ("msys-path：雙引號的 commit 訊息提到不擋", sh('git commit -m "修正 APP_BASE_PATH=/app 沒帶到"'), WIN, 0),
+    ("msys-path：雙引號的 grep 樣式不擋", sh('grep -rn "export APP_BASE_PATH=/app" docs'), WIN, 0),
+    ("msys-path：註解提到不擋", sh("ls # 之前 APP_BASE_PATH=/app 會被改寫"), WIN, 0),
+    ("msys-path：值用雙引號包照擋", sh('APP_BASE_PATH="/app" java -jar a.jar'), WIN, 2),
+    ("msys-path：前面有別的引號字串照擋", sh('echo "a b" && APP_BASE_PATH=/app java -jar "c d.jar"'), WIN, 2),
+    ("msys-path：值有空白、用雙引號包照擋", sh('APP_BASE_PATH="/my app" java -jar a.jar'), WIN, 2),
+    ("msys-path：$( ) 裡照擋", sh('out="$(APP_BASE_PATH=/app node s.js)"'), WIN, 2),
+    ("push：沒寫驗收要擋", sh("git push origin main"), WIN, 2),
+    ("push：寫了驗收放行", sh("git push origin main # 驗收：QA 子代理 1 輪通過"), WIN, 0),
+    ("push：試推 --dry-run 不擋", sh("git push --dry-run origin main"), WIN, 0),
+    ("push：先試推再真的推要擋", sh("git push --dry-run origin main && git push origin main"), WIN, 2),
+    ("push：grep 樣式裡提到不擋（12-28 誤擋）", sh('grep -n "推送\\|git push" a.py b.py'), WIN, 0),
+    ("push：commit 訊息裡提到不擋", sh('git commit -m "說明 git push 前要驗收"'), WIN, 0),
+    ("push：bash -c 裡真的推要擋", sh('bash -c "cd /x && git push"'), WIN, 2),
+    ("push：bash -lc 裡真的推要擋", sh('bash -lc "cd /x && git push"'), WIN, 2),
+    ("push：cmd /c 裡真的推要擋", sh('cmd /c "cd x && git push"', "PowerShell"), WIN, 2),
+    ("push：eval 裡真的推要擋", sh('eval "git push origin main"'), WIN, 2),
+    ("push：命令替換裡真的推要擋", sh('r="$(git push 2>&1)"; echo "$r"'), WIN, 2),
+    ("push：commit 訊息裡的命令替換照擋", sh('git commit -m "x $(git push)"'), WIN, 2),
+    ("push：跳脫的撇號之後真的推要擋", sh("echo it\\'s; git push; echo 'x'"), WIN, 2),
+    ("push：grep 之後真的推要擋", sh('grep -q "a b" f && git push origin main'), WIN, 2),
+    ("push：$'…' 裡有跳脫撇號、之後真的推要擋", sh("grep $'it\\'s' f; git push; echo 'y'"), WIN, 2),
+    ("push：PowerShell 路徑結尾反斜線、之後真的推要擋", sh('Select-String "a b" "C:\\x\\"; git push; echo "z"', "PowerShell"), WIN, 2),
+    ("push：-n 是命令替換裡別的指令的，要擋", sh("git push origin $(git log -n 1 --format=%H):main"), WIN, 2),
+    ("push：註解裡提到 -n，要擋", sh("git push origin main # 不加 -n"), WIN, 2),
+    ("push：ssh 到別台推要擋", sh("/c/Windows/System32/OpenSSH/ssh.exe known 'cd /x && git push'"), WIN, 2),
     ("msys-path：PowerShell 不擋", sh("docker run -e APP_BASE_PATH=/app img", "PowerShell"), WIN, 0),
     ("msys-path：非 Windows 不擋", sh("docker run -e APP_BASE_PATH=/app img"), POSIX, 0),
     ("docker-rm-db：rm -f 測試庫沒帶 -v（11/13 事故原型）", sh("docker rm -f apptest-web apptest-ai apptest-db 2>&1 | tr x y"), WIN, 2),
@@ -374,8 +404,16 @@ pw_cases += [
     ("bare-bash：docstring 裡的範例不擋", shcwd(f'python -I "{_bbu}/docstring.py"'), WIN, 0),
     ("bare-bash：docstring 之後真的叫照擋", shcwd(f'python -I "{_bbu}/docstring_then_real.py"'), WIN, 2),
 ]
-for name, payload, env, want in pw_cases:
-    got = run(payload, env)[0]
+# 反斜線路徑、$變數路徑只有 Windows 找得到檔；Mac／Linux 找不到檔本來就不擋，跳過（2026-12-28 Mac 回報）
+WINDOWS_ONLY = {"bare-bash：PowerShell 跑也擋", "bare-bash：PowerShell 變數 $SP = ..."}
+_missing = WINDOWS_ONLY - {c[0] for c in pw_cases}
+if _missing:
+    fail += 1
+    print("FAIL WINDOWS_ONLY 名單對不到案例：", sorted(_missing))
+for (name, payload, env, want), (got, _) in zip(pw_cases, run_all([(p, e) for _, p, e, _ in pw_cases])):
+    if os.name != "nt" and name in WINDOWS_ONLY:
+        print("SKIP", name, "（只在 Windows 適用）")
+        continue
     ok = got == want
     fail += not ok
     print("PASS" if ok else "FAIL", name, got)

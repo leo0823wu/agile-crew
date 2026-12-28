@@ -16,6 +16,7 @@
 測試：python -X utf8 -I test_session_gate.py
 """
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -52,9 +53,20 @@ def settings():
     return cfg if isinstance(cfg, dict) else {}
 
 
+HANDOFF_LINE = re.compile(r"交接單[^\n：:。，；、]{0,12}[：:]")     # 「交接單：<路徑>」才是交接；內文只是提到交接單的派工不算
+
+
 def _is_handoff_start(e):
     return (e.kind == "tool" and not e.side and (e.name or "").endswith("start_session")
-            and "交接單" in str((e.inp or {}).get("prompt") or ""))
+            and bool(HANDOFF_LINE.search(str((e.inp or {}).get("prompt") or ""))))
+
+
+def _num(cfg, key, default):
+    """設定值打錯（例："30萬"）就用預設，不要讓整個檢查一起失效。"""
+    try:
+        return int(cfg.get(key) or default)
+    except (TypeError, ValueError):
+        return default
 
 
 def _is_detach(e):
@@ -106,7 +118,7 @@ def check(events, path, data=None):
         if r:
             out.append(r)
     if cfg.get("long", True) is not False and path:
-        r = check_long(events, context_watch.last_context(path), int(cfg.get("ctx") or CTX), int(cfg.get("step") or STEP))
+        r = check_long(events, context_watch.last_context(path), _num(cfg, "ctx", CTX), _num(cfg, "step", STEP))
         if r:
             out.append(r)
     if not out:

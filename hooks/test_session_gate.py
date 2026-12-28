@@ -106,7 +106,13 @@ cfg({"long": False})
 expect("只關長度 → 仍擋脫離", [human(), tool(START, HANDOFF), reply(310000)], has=[G.MARK_DETACH], hasnt=[LONG1])
 cfg({"ctx": 400000})
 expect("門檻改 40 萬 → 31 萬不擋", [human(), reply(310000)])
+cfg({"ctx": "30萬"})
+expect("設定值打錯 → 用預設、脫離檢查照樣有效", [human(), tool(START, HANDOFF), reply(5000)], has=[G.MARK_DETACH])
+expect("設定值打錯 → 長度檢查用預設 30 萬", [human(), reply(310000)], has=[LONG1])
 cfg(None)
+expect("派工內文只是提到交接單 → 不算交接", [human(), tool(START, {"title": "a", "prompt": "查 X，做完把交接單更新一下，不用脫離"}), reply(5000)])
+expect("「不要動交接單。回報格式：」不算交接", [human(), tool(START, {"title": "a", "prompt": "不要動交接單。回報格式：三行"}), reply(5000)])
+expect("寫「交接單路徑：」也算交接", [human(), tool(START, {"title": "a", "prompt": "先讀交接單路徑：C:/x.md"}), reply(5000)], has=[G.MARK_DETACH])
 
 # 子代理紀錄裡的 start_session 不算（side=True）
 p, _ = run([human(), reply(5000)], "side")

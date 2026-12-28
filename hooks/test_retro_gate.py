@@ -57,6 +57,13 @@ cases = [
                                              {"type": "tool_use", "name": "Bash", "input": {"command": "git push"}}]}}],
      "allow"),
     ("子代理（sidechain）的 push 不算", [edit(RETRO), dict(sh("git push"), isSidechain=True)], "allow"),
+    ("試推 --dry-run 不算", [sh("git push --dry-run origin main")], "allow"),
+    ("試推寫在後面 -n 不算", [sh("git push origin main -n")], "allow"),
+    ("先試推再真的推要擋", [sh("git push --dry-run origin main && git push origin main")], "block"),
+    ("真的推、下一段指令才有 -n 要擋", [sh("git push origin main; head -n 3 a.txt")], "block"),
+    ("-n 是命令替換裡別的指令的，要擋", [sh("git push origin $(git log -n 1 --format=%H):main")], "block"),
+    ("註解裡提到 -n，要擋", [sh("git push origin main # 不加 -n")], "block"),
+    ("分支名稱裡有 -n 要擋", [sh("git push origin fix-n")], "block"),
 ]
 fail = 0
 for name, events, want in cases:

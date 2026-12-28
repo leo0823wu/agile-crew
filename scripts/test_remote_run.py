@@ -45,6 +45,12 @@ rc, out = run(["nohost-for-test.invalid", "/opt/app", "x.log", "END", "echo hi"]
 check("正常路徑不擋", "MSYS_NO_PATHCONV" not in (out or ""))
 rc, out = run(["nohost-for-test.invalid", "/opt/app", "x.log", "END", "cp C:/data/a.txt ."], timeout=4)
 check("一般 Windows 路徑（不是 Git 資料夾）不擋", "MSYS_NO_PATHCONV" not in (out or ""))
+rc, out = run(["nohost-for-test.invalid", "/opt/app", "x.log", "END", "docker cp web:/git/conf ."], timeout=4)
+check("容器路徑 web:/git/ 不擋", "MSYS_NO_PATHCONV" not in (out or ""))
+rc, out = run(["nohost", "/tmp", "x.log", "END", "ls 'D:/Git/opt'"])
+check("引號裡被改寫的路徑照擋", rc not in (0, None) and "MSYS_NO_PATHCONV" in out)
 
+rc, out = run(["nohost", "/tmp", "x.log", "END", "docker run -vC:/Program Files/Git/x:/y img"])
+check("選項黏著被改寫的路徑照擋", rc not in (0, None) and "MSYS_NO_PATHCONV" in out)
 print("failures:", fail)
 sys.exit(1 if fail else 0)

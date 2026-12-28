@@ -8,9 +8,12 @@ import os
 import re
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 sys.stdout.reconfigure(encoding="utf-8")
 SKILL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WORKERS = max(1, min(4, (os.cpu_count() or 2) // 2))      # 最多同時 4 支，留一半的核心給別的工作
 
 
 def has_exit(path):
@@ -19,11 +22,22 @@ def has_exit(path):
         return "sys.exit(" in f.read()
 
 
+def run_one(path):
+    """跑一支測試，回傳 (結果, 秒數)。每支各開自己的程序與暫存資料夾，可以同時跑。"""
+    t0 = time.time()
+    try:
+        r = subprocess.run([sys.executable, "-X", "utf8", "-I", path], capture_output=True, timeout=900)
+    except subprocess.TimeoutExpired:      # 一支逾時不影響其他支的結果
+        r = subprocess.CompletedProcess(path, 124, b"", "超過 900 秒沒跑完".encode("utf-8"))
+    return r, time.time() - t0
+
+
 def main():
     tests = sorted(glob.glob(os.path.join(SKILL, "hooks", "test_*.py")) + glob.glob(os.path.join(SKILL, "scripts", "test_*.py")))
     bad = 0
-    for t in tests:
-        r = subprocess.run([sys.executable, "-X", "utf8", "-I", t], capture_output=True, timeout=900)
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        results = list(pool.map(run_one, tests))      # 照檔名順序印，跟一支一支跑的輸出一樣
+    for t, (r, sec) in zip(tests, results):
         out = r.stdout.decode("utf-8", "replace")
         m = re.findall(r"failures:\s*(\d+)", out)
         printed = int(m[-1]) if m else None
@@ -45,7 +59,7 @@ def main():
             bad += 1
         else:
             status = "0 失敗"
-        print(f"{'OK ' if status == '0 失敗' else 'NG '} {os.path.relpath(t, SKILL)}：{status}")
+        print(f"{'OK ' if status == '0 失敗' else 'NG '} {os.path.relpath(t, SKILL)}：{status}（{sec:.0f} 秒）")
         if r.returncode != 0 and r.stderr.strip():
             print("    " + r.stderr.decode("utf-8", "replace").strip().splitlines()[-1][:200])
     print(f"共 {len(tests)} 支，有問題 {bad} 支")
